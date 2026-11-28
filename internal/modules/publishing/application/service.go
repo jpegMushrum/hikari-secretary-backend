@@ -17,7 +17,7 @@ type Repository interface {
 	Queue(context.Context, int) ([]map[string]any, error)
 	Cancel(context.Context, int64) (bool, error)
 	ClaimDue(context.Context) (*domain.Delivery, error)
-	Succeeded(context.Context, int64, string) error
+	Succeeded(context.Context, int64, string, ...int64) error
 	Failed(context.Context, int64, string, int) error
 	Notices(context.Context) ([]domain.Notice, error)
 	MarkNotified(context.Context, int64) error
@@ -40,8 +40,8 @@ func (s *Service) Cancel(ctx context.Context, id int64) (bool, error) {
 func (s *Service) ClaimDue(ctx context.Context) (*domain.Delivery, error) {
 	return s.repository.ClaimDue(ctx)
 }
-func (s *Service) Succeeded(ctx context.Context, id int64, externalID string) error {
-	return s.repository.Succeeded(ctx, id, externalID)
+func (s *Service) Succeeded(ctx context.Context, id int64, externalID string, ids ...int64) error {
+	return s.repository.Succeeded(ctx, id, externalID, ids...)
 }
 func (s *Service) Failed(ctx context.Context, id int64, reason string, maxAttempts int) error {
 	if maxAttempts < 1 {

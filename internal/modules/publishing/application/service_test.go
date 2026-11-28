@@ -40,14 +40,14 @@ func (r *fakeRepository) Schedule(_ context.Context, id int64, at time.Time) (bo
 func (r *fakeRepository) Publication(context.Context, int64) (map[string]any, bool, error) {
 	return nil, false, nil
 }
-func (r *fakeRepository) Queue(context.Context, int) ([]map[string]any, error) { return nil, nil }
-func (r *fakeRepository) Cancel(context.Context, int64) (bool, error)          { return false, nil }
-func (r *fakeRepository) ClaimDue(context.Context) (*domain.Delivery, error)   { return nil, nil }
-func (r *fakeRepository) Succeeded(context.Context, int64, string) error       { return nil }
-func (r *fakeRepository) Failed(context.Context, int64, string, int) error     { return nil }
-func (r *fakeRepository) Notices(context.Context) ([]domain.Notice, error)     { return nil, nil }
-func (r *fakeRepository) MarkNotified(context.Context, int64) error            { return nil }
-func (r *fakeRepository) RecoverInterruptedDeliveries(context.Context) error   { return nil }
+func (r *fakeRepository) Queue(context.Context, int) ([]map[string]any, error)     { return nil, nil }
+func (r *fakeRepository) Cancel(context.Context, int64) (bool, error)              { return false, nil }
+func (r *fakeRepository) ClaimDue(context.Context) (*domain.Delivery, error)       { return nil, nil }
+func (r *fakeRepository) Succeeded(context.Context, int64, string, ...int64) error { return nil }
+func (r *fakeRepository) Failed(context.Context, int64, string, int) error         { return nil }
+func (r *fakeRepository) Notices(context.Context) ([]domain.Notice, error)         { return nil, nil }
+func (r *fakeRepository) MarkNotified(context.Context, int64) error                { return nil }
+func (r *fakeRepository) RecoverInterruptedDeliveries(context.Context) error       { return nil }
 func (r *fakeRepository) ReplaceScheduled(context.Context, int64, string, map[string]any) (bool, error) {
 	return true, nil
 }

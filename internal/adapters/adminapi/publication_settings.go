@@ -17,7 +17,9 @@ func (h *Management) configurePublication(w http.ResponseWriter, r *http.Request
 		return
 	}
 	var body struct {
-		TargetKeys []string `json:"target_keys"`
+		TargetKeys []string     `json:"target_keys"`
+		Mode       string       `json:"delivery_mode"`
+		Reposts    []repostSpec `json:"reposts"`
 		Event      *struct {
 			Title    string    `json:"title"`
 			StartsAt time.Time `json:"starts_at"`
@@ -52,6 +54,22 @@ func (h *Management) configurePublication(w http.ResponseWriter, r *http.Request
 			writeError(w, 400, "invalid_target")
 			return
 		}
+	}
+	if body.Mode == "" {
+		body.Mode = "separate"
+	}
+	if (body.Mode != "forward" && body.Mode != "separate") || (body.Mode == "forward" && (len(targets) > 1 || len(body.Reposts) > 0 && len(targets) != 1)) || (body.Mode == "separate" && len(body.Reposts) != 0) || len(body.Reposts) > 100 {
+		writeError(w, 400, "invalid_request")
+		return
+	}
+	repostTargets := make([]domain.Target, 0, len(body.Reposts))
+	for _, spec := range body.Reposts {
+		target, ok := lookupRepostTarget(available, spec.TargetKey)
+		if !ok || (spec.ScheduledAt != nil && !spec.ScheduledAt.After(time.Now())) {
+			writeError(w, 400, "invalid_target")
+			return
+		}
+		repostTargets = append(repostTargets, target)
 	}
 	tx, err := h.Pool.Begin(r.Context())
 	if err != nil {
@@ -96,6 +114,17 @@ func (h *Management) configurePublication(w http.ResponseWriter, r *http.Request
 	}
 	for _, target := range targets {
 		if _, err = tx.Exec(r.Context(), `INSERT INTO publication_deliveries(publication_id,target_key,target_name,destination,message_thread_id) VALUES($1,$2,$3,$4,$5)`, id, target.Key, target.Name, target.Destination, target.MessageThreadID); err != nil {
+			managementError(w, err)
+			return
+		}
+	}
+	if _, err = tx.Exec(r.Context(), `UPDATE publications SET delivery_mode=$2 WHERE id=$1`, id, body.Mode); err != nil {
+		managementError(w, err)
+		return
+	}
+	for i, spec := range body.Reposts {
+		t := repostTargets[i]
+		if _, err = tx.Exec(r.Context(), `INSERT INTO publication_reposts(source_delivery_id,target_key,target_name,destination,message_thread_id,scheduled_at) SELECT id,$2,$3,$4,$5,$6 FROM publication_deliveries WHERE publication_id=$1`, id, t.Key, t.Name, t.Destination, t.MessageThreadID, spec.ScheduledAt); err != nil {
 			managementError(w, err)
 			return
 		}

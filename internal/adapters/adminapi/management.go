@@ -38,6 +38,7 @@ type Management struct {
 
 func (h *Management) Router(events http.Handler) http.Handler {
 	mux := http.NewServeMux()
+	h.mountEventTemplates(mux)
 	if h.Mascot != nil {
 		h.Mascot.MountAdmin(mux, h.LocalSantaReset)
 	}
@@ -68,6 +69,9 @@ func (h *Management) Router(events http.Handler) http.Handler {
 	mux.HandleFunc("POST /api/v1/admin/media", h.uploadMedia)
 	mux.HandleFunc("GET /api/v1/admin/media/{id}", h.getMedia)
 	mux.HandleFunc("GET /api/v1/admin/publications", h.listPublications)
+	mux.HandleFunc("GET /api/v1/admin/publications/reposts", h.listReposts)
+	mux.HandleFunc("POST /api/v1/admin/publications/{id}/reposts", h.addRepost)
+	mux.HandleFunc("PUT /api/v1/admin/publications/{id}/reposts/{repost_id}", h.changeRepost)
 	mux.HandleFunc("GET /api/v1/admin/publications/{id}", h.getPublication)
 	mux.HandleFunc("PUT /api/v1/admin/publications/{id}/settings", h.configurePublication)
 	mux.HandleFunc("GET /api/v1/admin/publications/{id}/media/{position}", h.publicationMedia)
@@ -130,6 +134,12 @@ func (h *Management) getPublication(w http.ResponseWriter, r *http.Request) {
 			media = append(media, map[string]any{"position": i, "url": fmt.Sprintf("/api/v1/admin/publications/%d/media/%d", id, i)})
 		}
 	}
+	reposts, err := h.readReposts(r, id)
+	if err != nil {
+		managementError(w, err)
+		return
+	}
+	p["reposts"] = reposts
 	p["media"] = media
 	delete(p, "media_paths")
 	writeJSON(w, 200, p)

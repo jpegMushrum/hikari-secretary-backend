@@ -47,7 +47,9 @@ func (r *publishingRepositoryStub) Cancel(context.Context, int64) (bool, error) 
 func (r *publishingRepositoryStub) ClaimDue(context.Context) (*domain.Delivery, error) {
 	return nil, nil
 }
-func (r *publishingRepositoryStub) Succeeded(context.Context, int64, string) error { return nil }
+func (r *publishingRepositoryStub) Succeeded(context.Context, int64, string, ...int64) error {
+	return nil
+}
 func (r *publishingRepositoryStub) Failed(context.Context, int64, string, int) error {
 	return nil
 }

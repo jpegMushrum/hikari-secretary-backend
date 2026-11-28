@@ -21,5 +21,5 @@ func (h *Management) publicationMedia(w http.ResponseWriter, r *http.Request) {
 		managementError(w, err)
 		return
 	}
-	publicationmedia.ServeFile(w, r, path)
+	publicationmedia.Serve(w, r, h.Pool, path)
 }

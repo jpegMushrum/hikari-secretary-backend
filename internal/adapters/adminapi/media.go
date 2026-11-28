@@ -1,63 +1,21 @@
 package adminapi
 
 import (
-	"bytes"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"github.com/jpegMushrum/hikari-secretary-backend/internal/modules/publishing/domain"
-	"github.com/jpegMushrum/hikari-secretary-backend/internal/platform/publicationmedia"
-	"image"
-	_ "image/jpeg"
-	_ "image/png"
-	"io"
 	"net/http"
 	"os"
-	"path/filepath"
-	"regexp"
 	"strings"
+
+	"github.com/jpegMushrum/hikari-secretary-backend/internal/modules/publishing/domain"
+	"github.com/jpegMushrum/hikari-secretary-backend/internal/platform/publicationmedia"
 )
 
-var mediaIDPattern = regexp.MustCompile(`^[0-9a-f]{32}\.(jpg|png)$`)
+var mediaIDPattern = publicationmedia.ValidID
 
 func (h *Management) uploadMedia(w http.ResponseWriter, r *http.Request) {
-	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 10<<20))
-	if err != nil {
-		writeError(w, 413, "media_too_large")
-		return
-	}
-	cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
-	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width+cfg.Height > 10000 || cfg.Width > 20*cfg.Height || cfg.Height > 20*cfg.Width {
-		writeError(w, 400, "invalid_image")
-		return
-	}
-	if _, _, err = image.Decode(bytes.NewReader(data)); err != nil {
-		writeError(w, 400, "invalid_image")
-		return
-	}
-	suffix := ".jpg"
-	if format == "png" {
-		suffix = ".png"
-	} else if format != "jpeg" {
-		writeError(w, 400, "invalid_image")
-		return
-	}
-	key := make([]byte, 16)
-	if _, err = rand.Read(key); err != nil {
-		managementError(w, err)
-		return
-	}
-	id := hex.EncodeToString(key) + suffix
-	if err = os.MkdirAll(publicationmedia.Directory(), 0750); err != nil {
-		managementError(w, err)
-		return
-	}
-	if err = os.WriteFile(filepath.Join(publicationmedia.Directory(), id), data, 0640); err != nil {
-		managementError(w, err)
-		return
-	}
-	writeJSON(w, 201, map[string]any{"id": id, "size": len(data), "content_type": "image/" + format})
+	publicationmedia.Upload(w, r, h.Pool, false)
 }
 func (h *Management) getMedia(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
@@ -65,8 +23,7 @@ func (h *Management) getMedia(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "invalid_request")
 		return
 	}
-	w.Header().Set("Content-Disposition", "inline")
-	http.ServeFile(w, r, filepath.Join(publicationmedia.Directory(), id))
+	publicationmedia.Serve(w, r, h.Pool, publicationmedia.Prefix+id)
 }
 func configuredTargets() ([]domain.Target, error) {
 	path := os.Getenv("TARGETS_PATH")
@@ -157,8 +114,12 @@ func (h *Management) createPublication(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 400, "invalid_media")
 			return
 		}
-		path := filepath.Join(publicationmedia.Directory(), id)
-		if _, err := os.Stat(path); err != nil {
+		path, err := publicationmedia.UploadedPath(r.Context(), h.Pool, id)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			managementError(w, err)
+			return
+		}
+		if err != nil {
 			writeError(w, 400, "invalid_media")
 			return
 		}
@@ -169,7 +130,10 @@ func (h *Management) createPublication(w http.ResponseWriter, r *http.Request) {
 		managementError(w, err)
 		return
 	}
-	targets := []domain.Target{}
+	var targets []domain.Target
+	if body.TargetKeys != nil {
+		targets = make([]domain.Target, 0, len(body.TargetKeys))
+	}
 	seen := map[string]bool{}
 	for _, key := range body.TargetKeys {
 		found := false

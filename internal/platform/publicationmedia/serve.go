@@ -13,7 +13,7 @@ func Directory() string {
 	}
 	return "data/admin-media"
 }
-func ServeFile(w http.ResponseWriter, r *http.Request, path string) {
+func localPath(path string) (string, error) {
 	// Bot and backend share a media volume. Symlinks and paths outside it are rejected.
 	roots := []string{Directory(), os.Getenv("BOT_MEDIA_DIR")}
 	if roots[1] == "" {
@@ -21,13 +21,11 @@ func ServeFile(w http.ResponseWriter, r *http.Request, path string) {
 	}
 	resolved, err := filepath.EvalSymlinks(path)
 	if err != nil {
-		notFound(w)
-		return
+		return "", os.ErrNotExist
 	}
 	resolved, err = filepath.Abs(resolved)
 	if err != nil {
-		notFound(w)
-		return
+		return "", os.ErrNotExist
 	}
 	for _, root := range roots {
 		root, err = filepath.EvalSymlinks(root)
@@ -46,14 +44,21 @@ func ServeFile(w http.ResponseWriter, r *http.Request, path string) {
 		if ext != ".jpg" && ext != ".jpeg" && ext != ".png" {
 			break
 		}
-		w.Header().Set("Cache-Control", "private, no-store")
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		http.ServeFile(w, r, resolved)
-		return
+		return resolved, nil
 	}
-	notFound(w)
+	return "", os.ErrNotExist
 }
 
+func ServeFile(w http.ResponseWriter, r *http.Request, path string) {
+	resolved, err := localPath(path)
+	if err != nil {
+		notFound(w)
+		return
+	}
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	http.ServeFile(w, r, resolved)
+}
 func notFound(w http.ResponseWriter) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(404)

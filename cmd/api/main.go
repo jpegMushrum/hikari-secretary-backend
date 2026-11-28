@@ -35,6 +35,7 @@ import (
 	"github.com/jpegMushrum/hikari-secretary-backend/internal/platform/database"
 	"github.com/jpegMushrum/hikari-secretary-backend/internal/platform/httpapi"
 	"github.com/jpegMushrum/hikari-secretary-backend/internal/platform/mascotmedia"
+	"github.com/jpegMushrum/hikari-secretary-backend/internal/platform/publicationmedia"
 	"github.com/jpegMushrum/hikari-secretary-backend/internal/platform/serviceauth"
 	"github.com/jpegMushrum/hikari-secretary-backend/internal/platform/telegramauth"
 )
@@ -99,6 +100,10 @@ func main() {
 	go runSantaReminderScheduler(ctx, santaService, logger)
 	mascotRepo := mascotpg.NewRepository(pool)
 	mascot := &mascotapi.Handler{Repo: mascotRepo}
+	if _, err := publicationmedia.Storage(); err != nil {
+		logger.Error("invalid announcement storage configuration", "error", err)
+		os.Exit(1)
+	}
 	store, err := mascotmedia.FromEnv()
 	if err != nil {
 		logger.Error("invalid mascot storage configuration", "error", err)

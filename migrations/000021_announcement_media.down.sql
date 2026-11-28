@@ -1,0 +1,1 @@
+DROP TABLE announcement_media_objects;

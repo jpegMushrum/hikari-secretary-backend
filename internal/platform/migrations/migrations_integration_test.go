@@ -59,12 +59,13 @@ func TestRunAppliesAllMigrationsToAnEmptySchema(t *testing.T) {
 	if err := conn.QueryRow(ctx, "SELECT COUNT(*) FROM schema_migrations").Scan(&count); err != nil {
 		t.Fatal(err)
 	}
-	if count != 19 {
-		t.Fatalf("applied migrations = %d, want 19", count)
+	if count != 24 {
+		t.Fatalf("applied migrations = %d, want 24", count)
 	}
 
 	for _, table := range []string{
 		"publications", "publication_media", "publication_deliveries",
+		"publication_reposts", "event_templates", "event_schedule_templates", "announcement_media_objects",
 		"ai_topic_settings", "ai_topic_jobs", "ai_topic_versions",
 		"santa_seasons", "santa_participants", "santa_pairs", "santa_wish_drafts",
 		"mascot_seasons", "mascot_entries", "mascot_images", "mascot_rounds",
@@ -125,5 +126,33 @@ func TestOrderedGiftUpgradePreservesKnownAnswersAndDescriptions(t *testing.T) {
 	}
 	if !slices.Equal(gifts, []string{"ready", "unknown", "not_ready", "unknown"}) || !descriptionsKept {
 		t.Fatalf("unexpected migrated gift data: %v, descriptions retained: %v", gifts, descriptionsKept)
+	}
+}
+
+func TestScheduleTemplateUpgradeDoesNotReuseDeletedSnapshotID(t *testing.T) {
+	ctx, conn, directory := emptySchema(t)
+	// Apply the old schema and the new one around real snapshots, including a
+	// removed snapshot still potentially referenced by an administrator's tab.
+	for _, version := range []string{"000022_event_templates", "000024_event_schedule_templates"} {
+		if version == "000024_event_schedule_templates" {
+			if _, err := conn.Exec(ctx, `INSERT INTO event_templates(name,title,duration_minutes,text,entities,request_key)
+				VALUES('First','Old',60,'','[]','first'),('Removed','Old',60,'','[]','removed');
+				DELETE FROM event_templates WHERE request_key='removed'`); err != nil {
+				t.Fatal(err)
+			}
+		}
+		sql, err := os.ReadFile(filepath.Join(directory, version+".up.sql"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = conn.Exec(ctx, string(sql)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var id int64
+	err := conn.QueryRow(ctx, `INSERT INTO event_schedule_templates(owner_telegram_id,name,weekday,start_time,end_time,request_key,initial_parameters)
+		VALUES(42,'New',6,'17:00','19:00','new','{}') RETURNING id`).Scan(&id)
+	if err != nil || id <= 2 {
+		t.Fatalf("new template ID %d, expected above deleted ID 2: %v", id, err)
 	}
 }

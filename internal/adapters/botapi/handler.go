@@ -28,6 +28,7 @@ import (
 	publishing "github.com/jpegMushrum/hikari-secretary-backend/internal/modules/publishing/application"
 	"github.com/jpegMushrum/hikari-secretary-backend/internal/modules/publishing/domain"
 	santapg "github.com/jpegMushrum/hikari-secretary-backend/internal/modules/santa/adapters/postgres"
+	"github.com/jpegMushrum/hikari-secretary-backend/internal/platform/publicationmedia"
 )
 
 const (
@@ -57,6 +58,10 @@ func NewRouter(pool *pgxpool.Pool, flows *interactions.Service, publications *pu
 	h := &Handler{pool: pool, flows: flows, publications: publications, ai: cfg.AI, firstVisitAdminUsername: cfg.FirstVisitAdminUsername,
 		previewSanta: os.Getenv("APP_ENV") == "development" && os.Getenv("TELEGRAM_BOT_TOKEN") == "local-miniapp-only-not-a-telegram-token"}
 	mux := http.NewServeMux()
+	mux.HandleFunc("POST /media", func(w http.ResponseWriter, r *http.Request) { publicationmedia.Upload(w, r, h.pool, true) })
+	mux.HandleFunc("GET /media/{id}", func(w http.ResponseWriter, r *http.Request) {
+		publicationmedia.Serve(w, r, h.pool, publicationmedia.Prefix+r.PathValue("id"))
+	})
 	mux.HandleFunc("POST /people/profile", h.upsertProfile)
 	mux.HandleFunc("GET /people/{telegram_id}", h.getProfile)
 	mux.HandleFunc("POST /people/{telegram_id}/feedback/toggle", h.toggleFeedback)
@@ -95,6 +100,8 @@ func NewRouter(pool *pgxpool.Pool, flows *interactions.Service, publications *pu
 	mux.HandleFunc("POST /publications/{id}/targets/toggle", h.togglePublicationTarget)
 	mux.HandleFunc("POST /publications/{id}/schedule", h.schedulePublication)
 	mux.HandleFunc("POST /publications/{id}/cancel", h.cancelPublication)
+	mux.HandleFunc("POST /reposts/claim", h.claimRepost)
+	mux.HandleFunc("POST /reposts/{id}/result", h.finishRepost)
 	mux.HandleFunc("POST /deliveries/claim", h.claimDelivery)
 	mux.HandleFunc("POST /deliveries/recover", h.recoverDeliveries)
 	mux.HandleFunc("POST /deliveries/{id}/succeeded", h.deliverySucceeded)
@@ -687,13 +694,18 @@ func (h *Handler) recoverDeliveries(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) deliverySucceeded(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathInt64(r, "id")
 	var body struct {
-		ExternalID string `json:"external_id"`
+		ExternalID string  `json:"external_id"`
+		MessageIDs []int64 `json:"message_ids"`
 	}
 	if !ok || !decodeJSON(w, r, &body) {
 		writeError(w, 400, "invalid_request")
 		return
 	}
-	if err := h.publications.Succeeded(r.Context(), id, body.ExternalID); err != nil {
+	if !validMessageIDs(body.MessageIDs) || (len(body.MessageIDs) > 0 && strconv.FormatInt(body.MessageIDs[0], 10) != body.ExternalID) {
+		writeError(w, 400, "invalid_request")
+		return
+	}
+	if err := h.publications.Succeeded(r.Context(), id, body.ExternalID, body.MessageIDs...); err != nil {
 		writeError(w, 500, "internal_error")
 		return
 	}

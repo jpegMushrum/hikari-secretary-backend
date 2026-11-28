@@ -46,8 +46,14 @@ func (r *Repository) CreateDraft(ctx context.Context, draft domain.Draft) (int64
 		if _, err = tx.Exec(ctx, "DELETE FROM publication_media WHERE publication_id=$1", draft.ID); err != nil {
 			return 0, err
 		}
-		if _, err = tx.Exec(ctx, "DELETE FROM publication_deliveries WHERE publication_id=$1", draft.ID); err != nil {
-			return 0, err
+		// A content-only edit keeps the configured original and its scheduled forwards.
+		if draft.Targets != nil {
+			if _, err = tx.Exec(ctx, `UPDATE publications SET delivery_mode='separate' WHERE id=$1`, draft.ID); err != nil {
+				return 0, err
+			}
+			if _, err = tx.Exec(ctx, "DELETE FROM publication_deliveries WHERE publication_id=$1", draft.ID); err != nil {
+				return 0, err
+			}
 		}
 		err = tx.QueryRow(ctx, "UPDATE publications SET text=$2,entities=$3::jsonb,rich_message=$4::jsonb,source=$5 WHERE id=$1 RETURNING id", draft.ID, draft.Text, string(entitiesJSON), rich, draft.Source).Scan(&id)
 	} else {
@@ -64,6 +70,11 @@ func (r *Repository) CreateDraft(ctx context.Context, draft domain.Draft) (int64
 	}
 	for _, media := range draft.Media {
 		if _, err = tx.Exec(ctx, `INSERT INTO publication_media(publication_id,position,path) VALUES($1,$2,$3) ON CONFLICT(publication_id,position) DO NOTHING`, id, media.Position, media.Path); err != nil {
+			return 0, err
+		}
+	}
+	if draft.ID == 0 && len(draft.Targets) > 0 {
+		if _, err = tx.Exec(ctx, `UPDATE publications SET delivery_mode='separate' WHERE id=$1`, id); err != nil {
 			return 0, err
 		}
 	}
@@ -148,6 +159,9 @@ func CreateScheduledTx(ctx context.Context, tx pgx.Tx, scheduled domain.Schedule
 			return 0, err
 		}
 	}
+	if _, err = tx.Exec(ctx, `UPDATE publications SET delivery_mode='separate' WHERE id=$1`, id); err != nil {
+		return 0, err
+	}
 	if err = ReserveQueueSlots(ctx, tx, source, 1); err != nil {
 		return 0, err
 	}
@@ -176,6 +190,8 @@ func ReserveQueueSlots(ctx context.Context, tx pgx.Tx, source string, slots int)
 }
 
 func (r *Repository) RecoverInterruptedDeliveries(ctx context.Context) error {
+	// Repost claims have their own lease. A second worker may start while a
+	// live worker is still awaiting a Telegram acknowledgement.
 	_, err := r.pool.Exec(ctx, `
 		UPDATE publication_deliveries
 		SET status='retry', next_attempt_at=NOW()
@@ -208,6 +224,17 @@ func (r *Repository) ToggleTarget(ctx context.Context, publicationID int64, targ
 	if status != string(domain.StatusDraft) {
 		return domain.ErrInvalidState
 	}
+	// The chat wizard manages independent deliveries for each selected target.
+	var hasReposts bool
+	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM publication_reposts r JOIN publication_deliveries d ON d.id=r.source_delivery_id WHERE d.publication_id=$1)`, publicationID).Scan(&hasReposts); err != nil {
+		return err
+	}
+	if hasReposts {
+		return domain.ErrInvalidState
+	}
+	if _, err = tx.Exec(ctx, `UPDATE publications SET delivery_mode='separate' WHERE id=$1`, publicationID); err != nil {
+		return err
+	}
 	var exists bool
 	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM publication_deliveries WHERE publication_id=$1 AND target_key=$2)`, publicationID, target.Key).Scan(&exists); err != nil {
 		return err
@@ -229,8 +256,8 @@ func (r *Repository) Schedule(ctx context.Context, publicationID int64, when tim
 		return false, err
 	}
 	defer tx.Rollback(ctx)
-	var status, source string
-	if err = tx.QueryRow(ctx, `SELECT status,source FROM publications WHERE id=$1 FOR UPDATE`, publicationID).Scan(&status, &source); err != nil {
+	var status, source, mode string
+	if err = tx.QueryRow(ctx, `SELECT status,source,delivery_mode FROM publications WHERE id=$1 FOR UPDATE`, publicationID).Scan(&status, &source, &mode); err != nil {
 		return false, err
 	}
 	if status != "draft" {
@@ -249,6 +276,15 @@ func (r *Repository) Schedule(ctx context.Context, publicationID int64, when tim
 	var targets int
 	if err = tx.QueryRow(ctx, `SELECT COUNT(*) FROM publication_deliveries WHERE publication_id=$1`, publicationID).Scan(&targets); err != nil {
 		return false, err
+	}
+	if mode == "forward" {
+		var early bool
+		if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM publication_reposts r JOIN publication_deliveries d ON d.id=r.source_delivery_id WHERE d.publication_id=$1 AND r.scheduled_at<$2)`, publicationID, when).Scan(&early); err != nil {
+			return false, err
+		}
+		if early || targets != 1 {
+			return false, nil
+		}
 	}
 	if targets == 0 {
 		return false, nil
@@ -269,13 +305,13 @@ func (r *Repository) Schedule(ctx context.Context, publicationID int64, when tim
 
 func (r *Repository) Publication(ctx context.Context, id int64) (map[string]any, bool, error) {
 	var p struct {
-		id, creator          int64
-		text, status, source string
-		scheduled            *time.Time
-		entities             []byte
-		rich                 []byte
+		id, creator                int64
+		text, status, source, mode string
+		scheduled                  *time.Time
+		entities                   []byte
+		rich                       []byte
 	}
-	err := r.pool.QueryRow(ctx, `SELECT id,creator_telegram_id,text,status,source,scheduled_at,entities,rich_message FROM publications WHERE id=$1`, id).Scan(&p.id, &p.creator, &p.text, &p.status, &p.source, &p.scheduled, &p.entities, &p.rich)
+	err := r.pool.QueryRow(ctx, `SELECT id,creator_telegram_id,text,status,source,scheduled_at,entities,rich_message,delivery_mode FROM publications WHERE id=$1`, id).Scan(&p.id, &p.creator, &p.text, &p.status, &p.source, &p.scheduled, &p.entities, &p.rich, &p.mode)
 	if err != nil {
 		if err.Error() == "no rows in result set" {
 			return nil, false, nil
@@ -304,7 +340,7 @@ func (r *Repository) Publication(ctx context.Context, id int64) (map[string]any,
 	if err = rows.Err(); err != nil {
 		return nil, false, err
 	}
-	deliveryRows, err := r.pool.Query(ctx, `SELECT id,target_key,target_name,destination,message_thread_id,status,attempts,next_attempt_at,external_id,last_error,published_at FROM publication_deliveries WHERE publication_id=$1 ORDER BY id`, id)
+	deliveryRows, err := r.pool.Query(ctx, `SELECT id,target_key,target_name,destination,message_thread_id,status,attempts,next_attempt_at,external_id,last_error,published_at,message_ids FROM publication_deliveries WHERE publication_id=$1 ORDER BY id`, id)
 	if err != nil {
 		return nil, false, err
 	}
@@ -317,10 +353,11 @@ func (r *Repository) Publication(ctx context.Context, id int64) (map[string]any,
 		var attempts int
 		var next, published *time.Time
 		var external, last *string
-		if err = deliveryRows.Scan(&did, &key, &name, &dest, &thread, &status, &attempts, &next, &external, &last, &published); err != nil {
+		var ids []int64
+		if err = deliveryRows.Scan(&did, &key, &name, &dest, &thread, &status, &attempts, &next, &external, &last, &published, &ids); err != nil {
 			return nil, false, err
 		}
-		deliveries = append(deliveries, map[string]any{"id": did, "target_key": key, "target_name": name, "destination": dest, "message_thread_id": thread, "status": status, "attempts": attempts, "next_attempt_at": next, "external_id": external, "last_error": last, "published_at": published})
+		deliveries = append(deliveries, map[string]any{"id": did, "target_key": key, "target_name": name, "destination": dest, "message_thread_id": thread, "status": status, "attempts": attempts, "next_attempt_at": next, "external_id": external, "last_error": last, "published_at": published, "url": TelegramMessageLink(dest, thread, external), "can_forward": status == "sent" && len(ids) > 0})
 	}
 	if err = deliveryRows.Err(); err != nil {
 		return nil, false, err
@@ -332,7 +369,7 @@ func (r *Repository) Publication(ctx context.Context, id int64) (map[string]any,
 	if err == nil {
 		event = map[string]any{"title": title, "starts_at": starts, "ends_at": ends, "status": eventStatus}
 	}
-	return map[string]any{"id": p.id, "creator_id": p.creator, "text": p.text, "status": p.status, "source": p.source, "scheduled_at": p.scheduled, "entities": entities, "rich_message": rich, "media_paths": media, "deliveries": deliveries, "event": event}, true, nil
+	return map[string]any{"id": p.id, "creator_id": p.creator, "text": p.text, "status": p.status, "source": p.source, "scheduled_at": p.scheduled, "entities": entities, "rich_message": rich, "media_paths": media, "deliveries": deliveries, "event": event, "delivery_mode": p.mode}, true, nil
 }
 
 func (r *Repository) Queue(ctx context.Context, limit int) ([]map[string]any, error) {
@@ -405,14 +442,24 @@ func (r *Repository) ClaimDue(ctx context.Context) (*domain.Delivery, error) {
 	}
 	return &d, nil
 }
-func (r *Repository) Succeeded(ctx context.Context, id int64, external string) error {
+
+// Publication mutations acquire the publication lock before delivery and repost rows.
+func lockDeliveryPublication(ctx context.Context, tx pgx.Tx, deliveryID int64) (int64, error) {
+	var id int64
+	err := tx.QueryRow(ctx, `SELECT p.id FROM publications p JOIN publication_deliveries d ON d.publication_id=p.id WHERE d.id=$1 FOR UPDATE OF p`, deliveryID).Scan(&id)
+	return id, err
+}
+func (r *Repository) Succeeded(ctx context.Context, id int64, external string, ids ...int64) error {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx)
-	var publicationID int64
-	if err = tx.QueryRow(ctx, `UPDATE publication_deliveries SET status='sent',external_id=$2,published_at=NOW(),last_error=NULL WHERE id=$1 RETURNING publication_id`, id, external).Scan(&publicationID); err != nil {
+	publicationID, err := lockDeliveryPublication(ctx, tx, id)
+	if err != nil {
+		return err
+	}
+	if _, err = tx.Exec(ctx, `UPDATE publication_deliveries SET status='sent',external_id=$2,message_ids=$3,published_at=NOW(),last_error=NULL WHERE id=$1`, id, external, ids); err != nil {
 		return err
 	}
 	_, err = tx.Exec(ctx, `UPDATE publications SET status=CASE WHEN EXISTS(SELECT 1 FROM publication_deliveries WHERE publication_id=$1 AND status NOT IN ('sent','failed')) THEN status WHEN EXISTS(SELECT 1 FROM publication_deliveries WHERE publication_id=$1 AND status='failed') THEN 'failed' ELSE 'sent' END,completed_at=CASE WHEN NOT EXISTS(SELECT 1 FROM publication_deliveries WHERE publication_id=$1 AND status NOT IN ('sent','failed')) THEN NOW() ELSE completed_at END WHERE id=$1`, publicationID)
@@ -427,9 +474,12 @@ func (r *Repository) Failed(ctx context.Context, id int64, reason string, max in
 		return err
 	}
 	defer tx.Rollback(ctx)
-	var pub int64
+	pub, err := lockDeliveryPublication(ctx, tx, id)
+	if err != nil {
+		return err
+	}
 	var attempts int
-	if err = tx.QueryRow(ctx, `UPDATE publication_deliveries SET attempts=attempts+1,last_error=$2,status=CASE WHEN attempts+1 >= $3 THEN 'failed' ELSE 'retry' END,next_attempt_at=CASE WHEN attempts+1 >= $3 THEN NULL ELSE NOW() + INTERVAL '1 minute' * LEAST(30, attempts+1) END WHERE id=$1 RETURNING publication_id,attempts`, id, reason, max).Scan(&pub, &attempts); err != nil {
+	if err = tx.QueryRow(ctx, `UPDATE publication_deliveries SET attempts=attempts+1,last_error=$2,status=CASE WHEN attempts+1 >= $3 THEN 'failed' ELSE 'retry' END,next_attempt_at=CASE WHEN attempts+1 >= $3 THEN NULL ELSE NOW() + INTERVAL '1 minute' * LEAST(30, attempts+1) END WHERE id=$1 RETURNING attempts`, id, reason, max).Scan(&attempts); err != nil {
 		return err
 	}
 	if attempts >= max {

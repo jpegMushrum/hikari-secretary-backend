@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Hikari Secretary Backend API
-  version: 0.5.1
+  version: 0.6.0
   description: |
     Внутренний API платформы Hikari Secretary. Административные предметные
     endpoints требуют проверенные Telegram Mini App credentials и роль
@@ -489,6 +489,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
+        '503': {description: media_unavailable при недоступности или нарушении целостности S3-объекта}
   /api/v1/member/events/{id}/registration:
     parameters:
       - {name: id, in: path, required: true, schema: {type: integer, format: int64, minimum: 1}}
@@ -1506,12 +1507,15 @@ paths:
                       properties:
                         position: {type: integer, minimum: 0}
                         url: {type: string, description: Защищённый относительный URL; нужен Authorization}
-                  "deliveries":
-                    "type": "array"
-                    "items":
-                      "type": "object"
-                      "properties":
-                        {}
+                  delivery_mode: {type: string, enum: [forward, separate]}
+                  reposts: {type: array, items: {$ref: '#/components/schemas/PublicationRepost'}}
+                  deliveries:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: {type: integer, format: int64}
+                        can_forward: {type: boolean, description: Доступен полный набор Telegram ID отправленного оригинала}
                   "event":
                     "type":
                       - "object"
@@ -2118,150 +2122,514 @@ paths:
               "schema":
                 "$ref": "#/components/schemas/Error"
   /api/v1/admin/media:
-    "post":
-      "summary": "Upload raw JPEG/PNG up to 10 MiB; dimension sum <=10000, ratio <=20"
-      "security":
-        -
-          "telegramInitData":
-            []
-      "parameters":
-        []
-      "responses":
-        "201":
-          "description": "Upload raw JPEG/PNG up to 10 MiB; dimension sum <=10000, ratio <=20"
-          "content":
-            "application/json":
-              "schema":
-                "type": "object"
-                "properties":
-                  "id":
-                    "type": "string"
-                  "size":
-                    "type": "integer"
-                  "content_type":
-                    "type": "string"
-        "400":
-          "description": "Error: invalid_request, unauthorized, forbidden, not_found, invalid_state, capacity_limit, media_too_large or internal_error"
-          "content":
-            "application/json":
-              "schema":
-                "$ref": "#/components/schemas/Error"
-        "401":
-          "description": "Error: invalid_request, unauthorized, forbidden, not_found, invalid_state, capacity_limit, media_too_large or internal_error"
-          "content":
-            "application/json":
-              "schema":
-                "$ref": "#/components/schemas/Error"
-        "403":
-          "description": "Error: invalid_request, unauthorized, forbidden, not_found, invalid_state, capacity_limit, media_too_large or internal_error"
-          "content":
-            "application/json":
-              "schema":
-                "$ref": "#/components/schemas/Error"
-        "404":
-          "description": "Error: invalid_request, unauthorized, forbidden, not_found, invalid_state, capacity_limit, media_too_large or internal_error"
-          "content":
-            "application/json":
-              "schema":
-                "$ref": "#/components/schemas/Error"
-        "409":
-          "description": "Error: invalid_request, unauthorized, forbidden, not_found, invalid_state, capacity_limit, media_too_large or internal_error"
-          "content":
-            "application/json":
-              "schema":
-                "$ref": "#/components/schemas/Error"
-        "413":
-          "description": "Error: invalid_request, unauthorized, forbidden, not_found, invalid_state, capacity_limit, media_too_large or internal_error"
-          "content":
-            "application/json":
-              "schema":
-                "$ref": "#/components/schemas/Error"
-        "500":
-          "description": "Error: invalid_request, unauthorized, forbidden, not_found, invalid_state, capacity_limit, media_too_large or internal_error"
-          "content":
-            "application/json":
-              "schema":
-                "$ref": "#/components/schemas/Error"
-      "requestBody":
-        "required": true
-        "content":
-          "image/png":
-            "schema":
-              "type": "string"
-              "format": "binary"
-          "image/jpeg":
-            "schema":
-              "type": "string"
-              "format": "binary"
+    post:
+      summary: Загрузить JPEG или PNG до 10 MiB
+      description: Сумма ширины и высоты до 10000 пикселей, отношение сторон до 20. При включённом S3 фото сохраняется в приватном префиксе.
+      security: [{telegramInitData: []}]
+      requestBody:
+        required: true
+        content:
+          image/jpeg: {schema: {type: string, format: binary}}
+          image/png: {schema: {type: string, format: binary}}
+      responses:
+        '201':
+          description: Загруженное фото
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, size, content_type]
+                properties:
+                  id: {type: string}
+                  size: {type: integer}
+                  content_type: {type: string, enum: [image/jpeg, image/png]}
+        '400': {description: invalid_image}
+        '401': {description: Не авторизован}
+        '403': {description: Не администратор}
+        '413': {description: media_too_large}
+        '500': {description: media_unavailable при ошибке конфигурации}
+        '503': {description: media_unavailable при ошибке записи}
   /api/v1/admin/media/{id}:
-    "get":
-      "summary": "Uploaded image"
-      "security":
-        -
-          "telegramInitData":
-            []
-      "parameters":
-        -
-          "name": "id"
-          "in": "path"
-          "required": true
-          "schema":
-            "type": "string"
-            "pattern": "^[0-9a-f]{32}\\.(jpg|png)$"
-      "responses":
-        "200":
-          "description": "Image"
-          "content":
-            "image/png":
-              "schema":
-                "type": "string"
-                "format": "binary"
-            "image/jpeg":
-              "schema":
-                "type": "string"
-                "format": "binary"
-        "400":
-          "description": "Error: invalid_request, unauthorized, forbidden, not_found, invalid_state, capacity_limit, media_too_large or internal_error"
-          "content":
-            "application/json":
-              "schema":
-                "$ref": "#/components/schemas/Error"
-        "401":
-          "description": "Error: invalid_request, unauthorized, forbidden, not_found, invalid_state, capacity_limit, media_too_large or internal_error"
-          "content":
-            "application/json":
-              "schema":
-                "$ref": "#/components/schemas/Error"
-        "403":
-          "description": "Error: invalid_request, unauthorized, forbidden, not_found, invalid_state, capacity_limit, media_too_large or internal_error"
-          "content":
-            "application/json":
-              "schema":
-                "$ref": "#/components/schemas/Error"
-        "404":
-          "description": "Error: invalid_request, unauthorized, forbidden, not_found, invalid_state, capacity_limit, media_too_large or internal_error"
-          "content":
-            "application/json":
-              "schema":
-                "$ref": "#/components/schemas/Error"
-        "409":
-          "description": "Error: invalid_request, unauthorized, forbidden, not_found, invalid_state, capacity_limit, media_too_large or internal_error"
-          "content":
-            "application/json":
-              "schema":
-                "$ref": "#/components/schemas/Error"
-        "413":
-          "description": "Error: invalid_request, unauthorized, forbidden, not_found, invalid_state, capacity_limit, media_too_large or internal_error"
-          "content":
-            "application/json":
-              "schema":
-                "$ref": "#/components/schemas/Error"
-        "500":
-          "description": "Error: invalid_request, unauthorized, forbidden, not_found, invalid_state, capacity_limit, media_too_large or internal_error"
-          "content":
-            "application/json":
-              "schema":
-                "$ref": "#/components/schemas/Error"
+    get:
+      summary: Прочитать загруженное фото
+      security: [{telegramInitData: []}]
+      parameters:
+        - {in: path, name: id, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: Фото из приватного хранилища вложений
+          content:
+            image/jpeg: {schema: {type: string, format: binary}}
+            image/png: {schema: {type: string, format: binary}}
+        '400': {description: invalid_request}
+        '401': {description: Не авторизован}
+        '403': {description: Не администратор}
+        '404': {description: not_found}
+        '503': {description: media_unavailable при недоступности или нарушении целостности S3-объекта}
+  /api/v1/admin/publications/reposts:
+    get:
+      summary: Очередь репостов вне черновиков
+      security: [{"telegramInitData":[]}]
+      responses:
+        '200':
+          description: Запрос выполнен
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/PublicationRepost'
+        '401': {description: Не авторизован}
+        '403': {description: Не администратор}
+        '500': {description: Ошибка хранения}
+  /api/v1/admin/publications/{id}/reposts:
+    post:
+      summary: Запланировать репост успешно отправленного оригинала
+      security: [{"telegramInitData":[]}]
+      parameters:
+        - {"name":"id","in":"path","required":true,"schema":{"type":"integer","format":"int64","minimum":1}}
+        - {"name":"Idempotency-Key","in":"header","required":true,"schema":{"type":"string","minLength":1,"maxLength":128},"description":"Ключ администратора и публикации, до 128 байт"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - source_delivery_id
+              - target_key
+              properties:
+                source_delivery_id:
+                  type: integer
+                  format: int64
+                  minimum: 1
+                target_key:
+                  type: string
+                scheduled_at:
+                  type:
+                  - string
+                  - 'null'
+                  format: date-time
+      responses:
+        '200':
+          description: Запрос выполнен
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                - id
+                properties:
+                  id:
+                    type: integer
+                    format: int64
+                    minimum: 1
+        '400': {description: "invalid_request или invalid_target"}
+        '404': {description: "not_found"}
+        '409': {description: "invalid_state"}
+        '401': {description: Не авторизован}
+        '403': {description: Не администратор}
+        '500': {description: Ошибка хранения}
+  /api/v1/admin/publications/{id}/reposts/{repost_id}:
+    put:
+      summary: Отменить или переназначить незавершённый репост
+      security: [{"telegramInitData":[]}]
+      parameters:
+        - {"name":"id","in":"path","required":true,"schema":{"type":"integer","format":"int64","minimum":1}}
+        - {"name":"repost_id","in":"path","required":true,"schema":{"type":"integer","format":"int64","minimum":1}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - action
+              properties:
+                action:
+                  type: string
+                  enum:
+                  - cancel
+                  - schedule
+                source_delivery_id:
+                  type: integer
+                  format: int64
+                  minimum: 1
+                scheduled_at:
+                  type:
+                  - string
+                  - 'null'
+                  format: date-time
+      responses:
+        '200':
+          description: Запрос выполнен
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                - id
+                properties:
+                  id:
+                    type: integer
+                    format: int64
+                    minimum: 1
+        '400': {description: "invalid_request"}
+        '404': {description: "not_found"}
+        '409': {description: "invalid_state"}
+        '401': {description: Не авторизован}
+        '403': {description: Не администратор}
+        '500': {description: Ошибка хранения}
+  /api/v1/admin/event-templates:
+    get:
+      summary: Список личных шаблонов расписания по названию и ID
+      security: [{"telegramInitData":[]}]
+      responses:
+        '200':
+          description: Запрос выполнен
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/EventTemplate'
+        '401': {description: Не авторизован}
+        '403': {description: Не администратор}
+        '500': {description: Ошибка хранения}
+    post:
+      summary: Создать личный шаблон расписания
+      security: [{"telegramInitData":[]}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - name
+              - weekday
+              - start_time
+              - end_time
+              - request_key
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 160
+                weekday:
+                  type: integer
+                  minimum: 1
+                  maximum: 7
+                  description: День недели ISO, понедельник — 1
+                start_time:
+                  type: string
+                  pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$'
+                  description: Время начала по Москве
+                end_time:
+                  type: string
+                  pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$'
+                  description: Время окончания по Москве, отличное от времени начала
+                request_key:
+                  type: string
+                  minLength: 1
+                  maxLength: 128
+                  description: Непустой ключ повтора запроса длиной до 128 байт
+      responses:
+        '200':
+          description: Запрос выполнен
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EventTemplate'
+        '400': {description: "invalid_request"}
+        '409': {description: "invalid_state"}
+        '401': {description: Не авторизован}
+        '403': {description: Не администратор}
+        '500': {description: Ошибка хранения}
+  /api/v1/admin/event-templates/{id}:
+    put:
+      summary: Изменить личный шаблон расписания
+      security: [{"telegramInitData":[]}]
+      parameters:
+        - {"name":"id","in":"path","required":true,"schema":{"type":"integer","format":"int64","minimum":1}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - name
+              - weekday
+              - start_time
+              - end_time
+              - revision
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 160
+                weekday:
+                  type: integer
+                  minimum: 1
+                  maximum: 7
+                  description: День недели ISO, понедельник — 1
+                start_time:
+                  type: string
+                  pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$'
+                  description: Время начала по Москве
+                end_time:
+                  type: string
+                  pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$'
+                  description: Время окончания по Москве, отличное от времени начала
+                revision:
+                  type: integer
+                  format: int64
+                  minimum: 1
+      responses:
+        '200':
+          description: Запрос выполнен
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EventTemplate'
+        '400': {description: "invalid_request"}
+        '404': {description: "not_found"}
+        '409': {description: "invalid_state"}
+        '401': {description: Не авторизован}
+        '403': {description: Не администратор}
+        '500': {description: Ошибка хранения}
+  /api/v1/admin/event-templates/{id}/delete:
+    post:
+      summary: Удалить личный шаблон указанной ревизии
+      security: [{"telegramInitData":[]}]
+      parameters:
+        - {"name":"id","in":"path","required":true,"schema":{"type":"integer","format":"int64","minimum":1}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - revision
+              properties:
+                revision:
+                  type: integer
+                  format: int64
+                  minimum: 1
+      responses:
+        '204':
+          description: Запрос выполнен
+        '400': {description: "invalid_request"}
+        '404': {description: "not_found"}
+        '409': {description: "invalid_state"}
+        '401': {description: Не авторизован}
+        '403': {description: Не администратор}
+        '500': {description: Ошибка хранения}
+  /api/v1/admin/event-templates/{id}/apply:
+    post:
+      summary: Рассчитать время встречи по личному шаблону указанной ревизии
+      description: Возвращает ближайшее строго будущее начало по Москве. Если время окончания раньше начала, окончание приходится на следующий день.
+      security: [{"telegramInitData":[]}]
+      parameters:
+        - {"name":"id","in":"path","required":true,"schema":{"type":"integer","format":"int64","minimum":1}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - revision
+              properties:
+                revision:
+                  type: integer
+                  format: int64
+                  minimum: 1
+      responses:
+        '200':
+          description: Запрос выполнен
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                - starts_at
+                - ends_at
+                properties:
+                  starts_at: {type: string, format: date-time}
+                  ends_at: {type: string, format: date-time}
+        '400': {description: "invalid_request"}
+        '404': {description: "not_found"}
+        '409': {description: "invalid_state"}
+        '401': {description: Не авторизован}
+        '403': {description: Не администратор}
+        '500': {description: Ошибка хранения}
+  /internal/bot/v1/media:
+    post:
+      summary: Загрузить фото анонса из Telegram
+      security: [{botServiceToken: []}]
+      requestBody:
+        required: true
+        content:
+          image/jpeg: {schema: {type: string, format: binary}}
+          image/png: {schema: {type: string, format: binary}}
+          application/octet-stream: {schema: {type: string, format: binary}}
+      responses:
+        '201':
+          description: Загруженное фото, до 10 MiB
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, path, size, content_type]
+                properties:
+                  id: {type: string}
+                  path: {type: string, description: Внутренняя ссылка announcement/ с ID фото}
+                  size: {type: integer}
+                  content_type: {type: string, enum: [image/jpeg, image/png]}
+        '400': {description: invalid_image}
+        '401': {description: Недействительный сервисный токен}
+        '413': {description: media_too_large}
+        '500': {description: media_unavailable при ошибке конфигурации}
+        '503': {description: media_unavailable при ошибке записи}
+  /internal/bot/v1/media/{id}:
+    get:
+      summary: Прочитать фото по ID для доставки
+      security: [{botServiceToken: []}]
+      parameters:
+        - {in: path, name: id, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: Фото из приватного хранилища вложений
+          content:
+            image/jpeg: {schema: {type: string, format: binary}}
+            image/png: {schema: {type: string, format: binary}}
+        '401': {description: Недействительный сервисный токен}
+        '404': {description: not_found}
+        '503': {description: media_unavailable при недоступности или нарушении целостности S3-объекта}
+  /internal/bot/v1/reposts/claim:
+    post:
+      summary: Взять готовый репост и увеличить счётчик попыток
+      security: [{"botServiceToken":[]}]
+      responses:
+        '200':
+          description: Запрос выполнен
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                - id
+                - attempts
+                - destination
+                - message_thread_id
+                - source_chat_id
+                - message_ids
+                properties:
+                  id:
+                    type: integer
+                    format: int64
+                    minimum: 1
+                  attempts:
+                    type: integer
+                    minimum: 1
+                  destination:
+                    type: string
+                  message_thread_id:
+                    type:
+                    - integer
+                    - 'null'
+                    format: int64
+                  source_chat_id:
+                    type: string
+                  message_ids:
+                    type: array
+                    items:
+                      type: integer
+                      format: int64
+                      minimum: 1
+                    minItems: 1
+                    maxItems: 100
+        '204': {description: "Нет готового репоста"}
+        '401': {description: Не авторизован}
+        '500': {description: Ошибка хранения}
+  /internal/bot/v1/reposts/{id}/result:
+    post:
+      summary: Записать результат текущей попытки пересылки
+      security: [{"botServiceToken":[]}]
+      parameters:
+        - {"name":"id","in":"path","required":true,"schema":{"type":"integer","format":"int64","minimum":1}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - attempt
+              - status
+              properties:
+                attempt:
+                  type: integer
+                  minimum: 1
+                status:
+                  type: string
+                  enum:
+                  - retry
+                  - needs_decision
+                  - sent
+                  - source_unavailable
+                reason:
+                  type: string
+                  maxLength: 4096
+                message_ids:
+                  type: array
+                  items:
+                    type: integer
+                    format: int64
+                    minimum: 1
+                  maxItems: 100
+                  description: Возрастающие ID. Для sent требуется полный набор.
+                retry_seconds:
+                  type: integer
+                  minimum: 0
+                  maximum: 86400
+      responses:
+        '200':
+          description: Запрос выполнен
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                - ok
+                properties:
+                  ok:
+                    type: boolean
+        '400': {description: "invalid_request"}
+        '409': {description: "invalid_state"}
+        '401': {description: Не авторизован}
+        '500': {description: Ошибка хранения}
   /api/v1/admin/publications/{id}/settings:
     put:
       summary: Настроить цели и мероприятие черновика без изменения сообщения
@@ -2286,6 +2654,17 @@ paths:
                   uniqueItems: true
                   items: {type: string}
                   description: Только ключи из GET /targets. Пустой массив разрешён для черновика.
+                delivery_mode: {type: string, enum: [forward, separate], default: separate}
+                reposts:
+                  type: array
+                  maxItems: 100
+                  description: Цели различны между собой и с целью оригинала. Допускаются только в режиме forward. Время null означает отправку после оригинала.
+                  items:
+                    type: object
+                    required: [target_key]
+                    properties:
+                      target_key: {type: string}
+                      scheduled_at: {type: [string, 'null'], format: date-time}
                 event:
                   type: [object, 'null']
                   additionalProperties: false
@@ -2309,7 +2688,7 @@ paths:
   /api/v1/admin/publications/{id}/media/{position}:
     get:
       summary: Прочитать фотографию публикации для предпросмотра
-      description: Позиция с нуля; только файлы внутри ADMIN_MEDIA_DIR или BOT_MEDIA_DIR. Файловые пути клиент не задаёт. Ответ private, no-store.
+      description: Позиция с нуля. Изображение читается из приватного S3 либо из разрешённых локальных каталогов. Ответ private, no-store.
       security: [{telegramInitData: []}]
       parameters:
         - name: id
@@ -2322,7 +2701,7 @@ paths:
           schema: {type: integer, minimum: 0}
       responses:
         '200':
-          description: Фото из общего media volume
+          description: Фото из приватного хранилища вложений
           content:
             image/jpeg:
               schema: {type: string, format: binary}
@@ -2332,6 +2711,7 @@ paths:
         '401': {description: Не авторизован}
         '403': {description: Не администратор}
         '404': {description: Файл отсутствует или находится вне разрешённых каталогов}
+        '503': {description: media_unavailable при недоступности или нарушении целостности S3-объекта}
   /api/v1/admin/ai/settings:
     get:
       summary: Настройки материалов ИИ и состояние подключения генератора
@@ -2911,6 +3291,32 @@ components:
         format: int64
         minimum: 1
   schemas:
+    PublicationRepost:
+      type: object
+      required: ["id","publication_id","source_delivery_id","target_key","target_name","scheduled_at","status","last_error","sent_at","attempts","url","title"]
+      properties:
+        id: {"type":"integer","format":"int64","minimum":1}
+        publication_id: {"type":"integer","format":"int64","minimum":1}
+        source_delivery_id: {"type":"integer","format":"int64","minimum":1}
+        target_key: {"type":"string"}
+        target_name: {"type":"string"}
+        scheduled_at: {"type":["string","null"],"format":"date-time"}
+        status: {"type":"string","enum":["pending","publishing","retry","sent","cancelled","needs_decision"]}
+        last_error: {"type":["string","null"]}
+        sent_at: {"type":["string","null"],"format":"date-time"}
+        attempts: {"type":"integer","minimum":0}
+        url: {"type":["string","null"]}
+        title: {"type":"string"}
+    EventTemplate:
+      type: object
+      required: ["id","name","weekday","start_time","end_time","revision"]
+      properties:
+        id: {"type":"integer","format":"int64","minimum":1}
+        name: {"type":"string","minLength":1,"maxLength":160}
+        weekday: {"type":"integer","minimum":1,"maximum":7}
+        start_time: {type: string, pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$'}
+        end_time: {type: string, pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$'}
+        revision: {"type":"integer","format":"int64","minimum":1}
     MascotVisibility:
       type: object
       required: [visible]

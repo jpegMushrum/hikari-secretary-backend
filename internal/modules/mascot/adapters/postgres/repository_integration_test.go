@@ -122,7 +122,7 @@ func (f *fixture) moderate(ids ...int64) {
 	for _, id := range ids {
 		f.ok(0, true, application.Command{Action: "moderate", Approved: &yes, EntryID: id})
 	}
-	f.ok(0, true, application.Command{Action: "collect"})
+	f.ok(0, true, application.Command{Action: "start"})
 	f.round++
 }
 
@@ -138,17 +138,6 @@ func TestElectionRunoffsAndPrivacy(t *testing.T) {
 		t.Fatal("unpublished applications exposed")
 	}
 	f.moderate(first, second)
-	for _, person := range []int64{a, b, late} {
-		f.ok(person, false, application.Command{Action: "ready"})
-	}
-	f.ok(0, true, application.Command{Action: "exclude", PersonID: late})
-	if err := f.do(late, false, application.Command{Action: "ready"}); !errors.Is(err, domain.ErrForbidden) {
-		t.Fatal(err)
-	}
-	f.ok(0, true, application.Command{Action: "start"})
-	f.ok(0, true, application.Command{Action: "start"})
-	f.checkRead(late, false, "photo-А", false)
-	f.checkRead(b, false, "photo-А", true)
 	yes, no := true, false
 	for _, id := range []int64{first, second} {
 		v := f.view(a, false)
@@ -157,8 +146,19 @@ func TestElectionRunoffsAndPrivacy(t *testing.T) {
 		}
 		f.ok(a, false, application.Command{Action: "vote", EntryID: id, Like: &yes})
 	}
+	// All existing ballots are complete, but another member can still vote.
+	if v := f.view(b, false); !v.CanVote || v.Card == nil || v.Eligible {
+		t.Fatalf("expected a ballot without event registration: %+v", v)
+	}
+	f.checkRead(b, false, "photo-А", true)
 	f.ok(b, false, application.Command{Action: "vote", EntryID: first, Like: &no})
+	if v := f.view(late, false); v.Card == nil {
+		t.Fatal("late visitor could not view ballot")
+	}
 	f.ok(0, true, application.Command{Action: "finish"})
+	if err := f.do(b, false, application.Command{Action: "vote", EntryID: second, Like: &yes}); !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("new answer after tally: %v", err)
+	}
 	if v := f.view(a, false); len(v.Rounds) != 0 || v.Season.WinnerID != nil {
 		t.Fatal("results leaked")
 	}
@@ -169,16 +169,26 @@ func TestElectionRunoffsAndPrivacy(t *testing.T) {
 	for n := 2; n <= 3; n++ {
 		f.ok(0, true, application.Command{Action: "runoff", EntryIDs: []int64{first, second}})
 		f.round++
-		if f.view(late, false).CanReady {
-			t.Fatal("excluded person admitted to runoff")
+		if v := f.view(late, false); v.CanVote || v.Card != nil || v.Season.Phase != "voting" {
+			t.Fatalf("unexpected runoff view for spectator: %+v", v)
 		}
-		f.ok(b, false, application.Command{Action: "ready"})
-		f.ok(0, true, application.Command{Action: "start"})
+		if err := f.do(late, false, application.Command{Action: "vote", EntryID: first, Like: &yes}); !errors.Is(err, domain.ErrForbidden) {
+			t.Fatalf("spectator voted in runoff: %v", err)
+		}
+		f.checkRead(late, false, "photo-А", false)
+		if v := f.view(b, false); !v.CanVote || v.Remaining != 2 {
+			t.Fatalf("first-round voter missing from runoff: %+v", v)
+		}
 		if n == 3 {
 			break
 		}
-		for _, id := range []int64{first, second} {
-			f.ok(b, false, application.Command{Action: "vote", EntryID: id, Like: &yes})
+		for _, person := range []int64{a, b} {
+			for _, id := range []int64{first, second} {
+				f.ok(person, false, application.Command{Action: "vote", EntryID: id, Like: &yes})
+			}
+		}
+		if v := f.view(0, true); v.Season.Phase != "results" || len(v.Rounds) != 2 || v.Rounds[1].Rows[0].Likes != 2 {
+			t.Fatalf("completed runoff did not tally its own votes: %+v", v)
 		}
 	}
 	f.ok(0, true, application.Command{Action: "choose", EntryID: second})
@@ -188,6 +198,51 @@ func TestElectionRunoffsAndPrivacy(t *testing.T) {
 		t.Fatalf("%+v", v)
 	}
 	f.checkRead(late, false, "photo-А", true)
+}
+
+func TestLaterRunoffKeepsFirstRoundElectorateAndOnlySelectedFinalists(t *testing.T) {
+	f := setup(t)
+	a, b := f.people[0], f.people[1]
+	first, second := f.entry("Sun"), f.entry("Moon")
+	var third int64
+	requireOK(t, f.pool.QueryRow(f.ctx, `INSERT INTO mascot_entries(season_id,person_id,name,description)
+		VALUES($1,$2,'Sea','Concept') RETURNING id`, f.season, b).Scan(&third))
+	f.moderate(first, second, third)
+	skip := false
+	for _, person := range []int64{a, b} {
+		f.ok(person, false, application.Command{Action: "vote", EntryID: first, Like: &skip})
+	}
+	f.ok(0, true, application.Command{Action: "finish"})
+	for n := 2; n <= 3; n++ {
+		f.ok(0, true, application.Command{Action: "runoff", EntryIDs: []int64{first, third}})
+		f.round++
+		if v := f.view(b, false); v.Card == nil || v.Card.ID == second || v.Remaining != 2 {
+			t.Fatalf("unexpected cards for first-round voter in round %d: %+v", n, v)
+		}
+		if err := f.do(a, false, application.Command{Action: "vote", EntryID: second, Like: &skip}); err == nil {
+			t.Fatalf("unselected candidate received a vote in round %d", n)
+		}
+		f.ok(a, false, application.Command{Action: "vote", EntryID: first, Like: &skip})
+		f.ok(0, true, application.Command{Action: "finish"})
+	}
+}
+
+func TestRunoffWithoutAnyFirstRoundAnswers(t *testing.T) {
+	f := setup(t)
+	first, second := f.entry("Sky"), f.entry("Cloud")
+	f.moderate(first, second)
+	if v := f.view(f.people[1], false); v.Card == nil {
+		t.Fatal("expected an open ballot")
+	}
+	f.ok(0, true, application.Command{Action: "finish"})
+	if err := f.do(0, true, application.Command{Action: "runoff", EntryIDs: []int64{first, second}}); !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("runoff without voters: %v", err)
+	}
+	f.ok(0, true, application.Command{Action: "choose", EntryID: second})
+	f.ok(0, true, application.Command{Action: "publish"})
+	if v := f.view(f.people[1], false); v.Season.WinnerID == nil || *v.Season.WinnerID != second || len(v.Rounds) != 1 {
+		t.Fatalf("missing published choice: %+v", v)
+	}
 }
 
 func TestSingleCandidateAndExpiry(t *testing.T) {
@@ -261,14 +316,6 @@ func TestBallotPositionsAreBalancedAndStable(t *testing.T) {
 		VALUES($1,8001,'Author',now())`, f.people[0])
 	requireOK(t, err)
 	f.moderate(first, second)
-	for _, voter := range f.people[:2] {
-		f.ok(voter, false, application.Command{Action: "ready"})
-	}
-	roster := f.view(0, true).Voters
-	if len(roster) != 2 || roster[0].TelegramID == nil || *roster[0].TelegramID != 8001 || roster[0].Username != "" || roster[1].TelegramID != nil {
-		t.Fatalf("unexpected voter contacts: %+v", roster)
-	}
-	f.ok(0, true, application.Command{Action: "start"})
 	order := map[int64]int64{}
 	for _, voter := range f.people[:2] {
 		card := f.view(voter, false).Card
@@ -280,16 +327,22 @@ func TestBallotPositionsAreBalancedAndStable(t *testing.T) {
 	if order[f.people[0]] == order[f.people[1]] {
 		t.Fatal("both voters received the same first candidate")
 	}
-	f.ok(0, true, application.Command{Action: "start"})
+	if roster := f.view(0, true).Voters; len(roster) != 0 {
+		t.Fatalf("spectators included in the voter list: %+v", roster)
+	}
 	yes := true
 	for voter, id := range order {
 		if f.view(voter, false).Card.ID != id {
-			t.Fatal("reopening or retrying start reshuffled deck")
+			t.Fatal("reopening ballot reshuffled deck")
 		}
 		f.ok(voter, false, application.Command{Action: "vote", EntryID: id, Like: &yes})
 		if next := f.view(voter, false); next.Remaining != 1 || next.Card.ID == id {
 			t.Fatalf("unexpected next card: %+v", next)
 		}
+	}
+	roster := f.view(0, true).Voters
+	if len(roster) != 2 || roster[0].TelegramID == nil || *roster[0].TelegramID != 8001 || roster[0].Username != "" || roster[1].TelegramID != nil {
+		t.Fatalf("unexpected voter contacts: %+v", roster)
 	}
 	// An in-progress pre-upgrade ballot keeps its old deterministic order.
 	person := f.people[0]
@@ -320,10 +373,8 @@ func TestEveryCardPositionIsBalancedWithIncompleteVoterGroup(t *testing.T) {
 	for i := 0; i < 7; i++ {
 		var voter int64
 		requireOK(t, f.pool.QueryRow(f.ctx, "INSERT INTO people(full_name) VALUES($1) RETURNING id", fmt.Sprintf("Voter %d", i)).Scan(&voter))
-		f.ok(voter, false, application.Command{Action: "ready"})
 		voters = append(voters, voter)
 	}
-	f.ok(0, true, application.Command{Action: "start"})
 	like := true
 	for position := range candidates {
 		counts := map[int64]int{}
@@ -372,8 +423,6 @@ func TestConcurrentLastVoteAndClosure(t *testing.T) {
 	a := f.people[0]
 	first, second := f.entry("X"), f.entry("Y")
 	f.moderate(first, second)
-	f.ok(a, false, application.Command{Action: "ready"})
-	f.ok(0, true, application.Command{Action: "start"})
 	yes := true
 	f.ok(a, false, application.Command{Action: "vote", EntryID: first, Like: &yes})
 	start := make(chan struct{})
@@ -386,13 +435,9 @@ func TestConcurrentLastVoteAndClosure(t *testing.T) {
 	go func() { <-start; closure <- f.do(0, true, application.Command{Action: "finish"}) }()
 	close(start)
 	voteErr, closeErr := <-ballot, <-closure
-	for _, err := range []error{voteErr, closeErr} {
-		if err != nil && !errors.Is(err, domain.ErrConflict) {
-			t.Fatal(err)
-		}
-	}
-	if voteErr != nil && closeErr != nil {
-		t.Fatal("neither action completed")
+	requireOK(t, closeErr)
+	if voteErr != nil && !errors.Is(voteErr, domain.ErrConflict) {
+		t.Fatal(voteErr)
 	}
 	v := f.view(0, true)
 	if v.Season.Phase != "results" || len(v.Rounds) != 1 {

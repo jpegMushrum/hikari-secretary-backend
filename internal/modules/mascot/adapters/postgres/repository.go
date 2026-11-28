@@ -55,7 +55,7 @@ func (r *Repository) Visibility(ctx context.Context, admin bool) (application.Vi
 }
 
 func current(ctx context.Context, tx pgx.Tx) (domain.Season, error) {
-	return scanSeason(tx.QueryRow(ctx, "SELECT "+seasonColumns+" FROM mascot_seasons WHERE phase<>'closed'"))
+	return scanSeason(tx.QueryRow(ctx, "SELECT "+seasonColumns+" FROM mascot_seasons WHERE phase<>'closed' FOR SHARE"))
 }
 
 func lock(ctx context.Context, tx pgx.Tx, id int64) (domain.Season, error) {
@@ -126,8 +126,6 @@ func (r *Repository) Action(ctx context.Context, person int64, admin bool, c app
 		switch c.Action {
 		case "submit", "withdraw":
 			return editEntry(ctx, tx, s, person, c)
-		case "ready":
-			return ready(ctx, tx, s, person)
 		case "vote":
 			return vote(ctx, tx, s, person, c)
 		default:
@@ -160,19 +158,8 @@ func adminAction(ctx context.Context, tx pgx.Tx, s domain.Season, c application.
 			return domain.ErrNotFound
 		}
 		return err
-	case "collect", "runoff":
-		return prepareRound(ctx, tx, s, c)
-	case "exclude":
-		if s.Phase != "readiness" {
-			return domain.ErrConflict
-		}
-		tag, err := tx.Exec(ctx, "UPDATE mascot_voters SET excluded=true WHERE season_id=$1 AND round=$2 AND person_id=$3", s.ID, s.Round, c.PersonID)
-		if err == nil && tag.RowsAffected() != 1 {
-			return domain.ErrNotFound
-		}
-		return err
-	case "start":
-		return startVoting(ctx, tx, s)
+	case "start", "runoff":
+		return startRound(ctx, tx, s, c)
 	case "finish":
 		if s.Phase != "voting" {
 			return domain.ErrConflict

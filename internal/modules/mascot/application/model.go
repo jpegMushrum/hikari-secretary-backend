@@ -18,7 +18,6 @@ type Command struct {
 	Deadline    string         `json:"deadline"`
 	EntryID     int64          `json:"entry_id"`
 	EntryIDs    []int64        `json:"entry_ids"`
-	PersonID    int64          `json:"person_id"`
 	Name        string         `json:"name"`
 	Description string         `json:"description"`
 	Images      []domain.Image `json:"images"`
@@ -64,8 +63,7 @@ type Round struct {
 type View struct {
 	Season        domain.Season `json:"season"`
 	Eligible      bool          `json:"eligible"`
-	Ready         bool          `json:"ready"`
-	CanReady      bool          `json:"can_ready"`
+	CanVote       bool          `json:"can_vote"`
 	Entries       []Entry       `json:"entries"`
 	Voters        []Voter       `json:"voters"`
 	Card          *Entry        `json:"card"`

@@ -14,10 +14,9 @@ func (r *Repository) View(ctx context.Context, person int64, admin bool) (applic
 		Entries: []application.Entry{}, Voters: []application.Voter{},
 		Rounds: []application.Round{}, Finalists: []int64{}, PendingImages: []string{},
 	}
-	// Read phase, assignments and result tables from one snapshot: a concurrent
-	// publication must not expose results to a request that still sees a closed ballot.
-	opts := pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
-	err := pgx.BeginTxFunc(ctx, r.pool, opts, func(tx pgx.Tx) error {
+	// Holding a shared season lock keeps the phase, answers and result visibility
+	// consistent while allowing concurrent views.
+	err := pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
 		season, err := current(ctx, tx)
 		if err != nil {
 			return err
@@ -73,7 +72,9 @@ func loadRoster(ctx context.Context, tx pgx.Tx, view *application.View) error {
    t.telegram_user_id,coalesce(t.username,'')
    FROM mascot_voters v JOIN people p ON p.id=v.person_id
    LEFT JOIN telegram_identities t ON t.person_id=p.id
-   WHERE v.season_id=$1 AND v.round=$2 ORDER BY 2,v.person_id`, season.ID, season.Round)
+   WHERE v.season_id=$1 AND v.round=$2 AND EXISTS (
+     SELECT FROM mascot_answers a WHERE (a.season_id,a.round,a.person_id)=(v.season_id,v.round,v.person_id))
+   ORDER BY 2,v.person_id`, season.ID, season.Round)
 	if err != nil {
 		return err
 	}
@@ -81,7 +82,7 @@ func loadRoster(ctx context.Context, tx pgx.Tx, view *application.View) error {
 	if err != nil {
 		return err
 	}
-	if season.Round > 1 && (season.Phase == "readiness" || season.Phase == "voting") {
+	if season.Round > 1 && season.Phase == "voting" {
 		view.Finalists, err = candidateIDs(ctx, tx, season)
 	}
 	return err
@@ -89,17 +90,13 @@ func loadRoster(ctx context.Context, tx pgx.Tx, view *application.View) error {
 
 func loadBallot(ctx context.Context, tx pgx.Tx, person int64, view *application.View) error {
 	season := view.Season
-	err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM mascot_voters
-   WHERE season_id=$1 AND round=$2 AND person_id=$3 AND NOT excluded)`, season.ID, season.Round, person).Scan(&view.Ready)
-	if err != nil {
-		return err
-	}
-	if season.Phase == "readiness" {
-		view.CanReady, err = allowedVoter(ctx, tx, season, person)
-		return err
-	}
-	if season.Phase != "voting" || !view.Ready {
+	if season.Phase != "voting" {
 		return nil
+	}
+	var err error
+	view.CanVote, err = ensureBallot(ctx, tx, season, person)
+	if err != nil || !view.CanVote {
+		return err
 	}
 	// Rank the complete deck before removing answered cards. Existing ballots
 	// without a slot keep their original per-person order across upgrades.
@@ -125,7 +122,7 @@ func loadBallot(ctx context.Context, tx pgx.Tx, person int64, view *application.
 	if err != nil {
 		return err
 	}
-	view.Card = &cards[0] // the candidate FK and repeatable-read snapshot guarantee this row
+	view.Card = &cards[0] // the candidate FK and season lock guarantee this row
 	return nil
 }
 

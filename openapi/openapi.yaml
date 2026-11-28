@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Hikari Secretary Backend API
-  version: 0.6.0
+  version: 0.6.1
   description: |
     Внутренний API платформы Hikari Secretary. Административные предметные
     endpoints требуют проверенные Telegram Mini App credentials и роль
@@ -3368,13 +3368,14 @@ components:
           type: object
           properties:
             id: {type: integer}
-            phase: {enum: [preparation, submissions, moderation, readiness, voting, results, published]}
+            phase: {enum: [preparation, submissions, moderation, voting, results, published]}
             deadline: {type: [string, 'null']}
             round: {type: integer}
             winner_id: {type: [integer, 'null']}
-        eligible: {type: boolean}
-        ready: {type: boolean}
-        can_ready: {type: boolean}
+        eligible: {type: boolean, description: Право подать заявку}
+        can_vote:
+          type: boolean
+          description: Есть допуск к текущему туру. Пустая card при can_vote=true означает, что бюллетень заполнен.
         remaining: {type: integer}
         card: {anyOf: [{$ref: '#/components/schemas/MascotEntry'}, {type: 'null'}]}
         entries: {type: array, items: {$ref: '#/components/schemas/MascotEntry'}}
@@ -3382,6 +3383,7 @@ components:
         finalists: {type: array, items: {type: integer}}
         voters:
           type: array
+          description: В Admin API участники с принятыми ответами в текущем туре. В Member API пустой массив.
           items:
             type: object
             properties:
@@ -3398,20 +3400,33 @@ components:
     MascotAdminCommand:
       type: object
       required: [action, season_id, round]
+      description: |
+        start открывает первый тур из модерации или утверждает единственную допущенную работу.
+        finish закрывает голосование вручную и учитывает полученные ответы.
+        runoff открывает новый тур при ничьей для ответивших хотя бы на одну карточку первого тура, включая пропуск.
+        Без ответов первого тура runoff возвращает 409. При ничьей choose позволяет утвердить победителя вручную.
       properties:
-        action: {enum: [open, moderate, collect, exclude, start, finish, runoff, choose, publish]}
+        action: {enum: [open, moderate, start, finish, runoff, choose, publish]}
         season_id: {type: integer}
         round: {type: integer}
-        deadline: {type: string, format: date, description: Полночь даты в Москве}
+        deadline: {type: string, format: date, description: Дата начала модерации в 00:00 по Москве}
         entry_id: {type: integer}
-        entry_ids: {type: array, items: {type: integer}}
+        entry_ids: {type: array, minItems: 2, uniqueItems: true, items: {type: integer}, description: Выбранные лидеры завершённого тура для runoff}
         approved: {type: boolean}
-        person_id: {type: integer}
+      allOf:
+        - if: {properties: {action: {const: open}}}
+          then: {required: [deadline]}
+        - if: {properties: {action: {const: moderate}}}
+          then: {required: [entry_id, approved]}
+        - if: {properties: {action: {const: runoff}}}
+          then: {required: [entry_ids]}
+        - if: {properties: {action: {const: choose}}}
+          then: {required: [entry_id]}
     MascotMemberCommand:
       type: object
       required: [action, season_id, round]
       properties:
-        action: {enum: [submit, withdraw, ready, vote]}
+        action: {enum: [submit, withdraw, vote]}
         request_id: {type: string, description: Идентификатор попытки создания заявки для защиты от дублей}
         season_id: {type: integer}
         round: {type: integer}
@@ -3419,7 +3434,10 @@ components:
         name: {type: string}
         description: {type: string}
         images: {type: array, minItems: 1, maxItems: 3, items: {$ref: '#/components/schemas/MascotImage'}}
-        like: {type: boolean}
+        like: {type: boolean, description: true для лайка, false для пропуска}
+      allOf:
+        - if: {properties: {action: {const: vote}}}
+          then: {required: [entry_id, like]}
     SantaVisibility:
       type: object
       required: [visible]

@@ -157,7 +157,7 @@ func TestMascotImageRoutesAndRoleBoundaries(t *testing.T) {
 	checkVisibility("alice", member, true, time.Time{})
 	checkVisibility("admin", admin, true, time.Time{})
 	command("admin", admin, "moderate", map[string]any{"approved": true, "entry_id": entryID})
-	command("admin", admin, "collect", map[string]any{})
+	command("admin", admin, "start", map[string]any{})
 	detailPath := "/results/entries/" + strconv.FormatInt(entryID, 10)
 	adminDetail := call("admin", "GET", admin+detailPath, nil)
 	check(adminDetail, 200)

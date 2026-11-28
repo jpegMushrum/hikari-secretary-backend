@@ -51,10 +51,10 @@ func leaders(ctx context.Context, tx pgx.Tx, s domain.Season) ([]int64, error) {
 	return ids, nil
 }
 
-func prepareRound(ctx context.Context, tx pgx.Tx, s domain.Season, c application.Command) error {
+func startRound(ctx context.Context, tx pgx.Tx, s domain.Season, c application.Command) error {
 	var ids []int64
 	var err error
-	if c.Action == "collect" {
+	if c.Action == "start" {
 		if s.Phase != "moderation" {
 			return domain.ErrConflict
 		}
@@ -85,71 +85,54 @@ func prepareRound(ctx context.Context, tx pgx.Tx, s domain.Season, c application
 		}
 	}
 	n := s.Round + 1
-	if _, err = tx.Exec(ctx, "INSERT INTO mascot_rounds(season_id,number,status) VALUES($1,$2,'ready')", s.ID, n); err != nil {
+	if _, err = tx.Exec(ctx, "INSERT INTO mascot_rounds(season_id,number,status) VALUES($1,$2,'voting')", s.ID, n); err != nil {
 		return err
 	}
 	if _, err = tx.Exec(ctx, "INSERT INTO mascot_candidates SELECT $1,$2,unnest($3::bigint[])", s.ID, n, ids); err != nil {
 		return err
 	}
-	if _, err = tx.Exec(ctx, "UPDATE mascot_seasons SET round=$2,phase='readiness' WHERE id=$1", s.ID, n); err != nil {
+	if _, err = tx.Exec(ctx, "UPDATE mascot_seasons SET round=$2,phase='voting' WHERE id=$1", s.ID, n); err != nil {
 		return err
 	}
 	if len(ids) == 1 {
 		s.Round = n
 		return finish(ctx, tx, s)
 	}
-	return nil
-}
-
-func allowedVoter(ctx context.Context, tx pgx.Tx, s domain.Season, person int64) (bool, error) {
-	var ok bool
-	err := tx.QueryRow(ctx, `SELECT ($2=1 OR EXISTS(SELECT FROM mascot_voters WHERE season_id=$1 AND round=1 AND person_id=$3 AND NOT excluded))
- AND NOT EXISTS(SELECT FROM mascot_voters WHERE season_id=$1 AND round=$2 AND person_id=$3 AND excluded)`, s.ID, s.Round, person).Scan(&ok)
-	return ok, err
-}
-
-func ready(ctx context.Context, tx pgx.Tx, s domain.Season, person int64) error {
-	if s.Phase != "readiness" {
-		return domain.ErrConflict
+	if n > 1 {
+		// Any accepted first-round answer qualifies, including a skip or a partial ballot.
+		tag, err := tx.Exec(ctx, `INSERT INTO mascot_voters(season_id,round,person_id,ballot_slot)
+			SELECT $1,$2,person_id,row_number() OVER (ORDER BY random(),person_id)-1
+			FROM (SELECT DISTINCT person_id FROM mascot_answers WHERE season_id=$1 AND round=1) participants`, s.ID, n)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return domain.ErrConflict
+		}
 	}
-	ok, err := allowedVoter(ctx, tx, s, person)
-	if err != nil {
-		return err
-	}
-	if !ok {
-		return domain.ErrForbidden
-	}
-	_, err = tx.Exec(ctx, "INSERT INTO mascot_voters(season_id,round,person_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING", s.ID, s.Round, person)
 	return err
 }
 
-func startVoting(ctx context.Context, tx pgx.Tx, s domain.Season) error {
-	if s.Phase == "voting" {
-		return nil
+// Opening a first-round ballot assigns a stable position in the deck. Only an
+// accepted answer grants participation in later rounds.
+func ensureBallot(ctx context.Context, tx pgx.Tx, s domain.Season, person int64) (bool, error) {
+	var allowed bool
+	err := tx.QueryRow(ctx, "SELECT NOT excluded FROM mascot_voters WHERE season_id=$1 AND round=$2 AND person_id=$3", s.ID, s.Round, person).Scan(&allowed)
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return allowed, err
 	}
-	if s.Phase != "readiness" {
-		return domain.ErrConflict
+	if s.Round != 1 {
+		return false, nil
 	}
-	tag, err := tx.Exec(ctx, `UPDATE mascot_rounds SET status='voting' WHERE season_id=$1 AND number=$2 AND
- EXISTS(SELECT FROM mascot_voters WHERE season_id=$1 AND round=$2 AND NOT excluded)`, s.ID, s.Round)
-	if err != nil {
-		return err
+	// Views share the season lock. Serialize new slot assignments on the round
+	// so concurrent opens cannot receive the same rotation.
+	if _, err = tx.Exec(ctx, "SELECT FROM mascot_rounds WHERE season_id=$1 AND number=1 FOR UPDATE", s.ID); err != nil {
+		return false, err
 	}
-	if tag.RowsAffected() != 1 {
-		return domain.ErrConflict
-	}
-	// Freeze a random roster order once. Each group of N voters gets all N
-	// rotations of its own shuffled deck, balancing exposure at every position.
-	_, err = tx.Exec(ctx, `WITH slots AS (
-		SELECT person_id, row_number() OVER (ORDER BY random(),person_id)-1 AS slot
-		FROM mascot_voters WHERE season_id=$1 AND round=$2 AND NOT excluded)
-		UPDATE mascot_voters v SET ballot_slot=slots.slot FROM slots
-		WHERE v.season_id=$1 AND v.round=$2 AND v.person_id=slots.person_id`, s.ID, s.Round)
-	if err != nil {
-		return err
-	}
-	_, err = tx.Exec(ctx, "UPDATE mascot_seasons SET phase='voting' WHERE id=$1", s.ID)
-	return err
+	_, err = tx.Exec(ctx, `INSERT INTO mascot_voters(season_id,round,person_id,ballot_slot)
+		SELECT $1,1,$2,coalesce(max(ballot_slot)+1,0) FROM mascot_voters WHERE season_id=$1 AND round=1
+		ON CONFLICT DO NOTHING`, s.ID, person)
+	return err == nil, err
 }
 
 func finish(ctx context.Context, tx pgx.Tx, s domain.Season) error {
@@ -174,7 +157,7 @@ func choose(ctx context.Context, tx pgx.Tx, s domain.Season, id int64) error {
 	switch {
 	case s.Phase == "results" && s.WinnerID == nil:
 		allowed, err = leaders(ctx, tx, s)
-	case (s.Phase == "readiness" || s.Phase == "voting") && s.Round > 1:
+	case s.Phase == "voting" && s.Round > 1:
 		allowed, err = candidateIDs(ctx, tx, s)
 		if err == nil {
 			_, err = tx.Exec(ctx, "UPDATE mascot_rounds SET status='cancelled' WHERE season_id=$1 AND number=$2", s.ID, s.Round)
@@ -212,6 +195,13 @@ func vote(ctx context.Context, tx pgx.Tx, s domain.Season, person int64, c appli
 	if s.Phase != "voting" {
 		return domain.ErrConflict
 	}
+	allowed, err := ensureBallot(ctx, tx, s, person)
+	if err != nil {
+		return err
+	}
+	if !allowed {
+		return domain.ErrForbidden
+	}
 	tag, err := tx.Exec(ctx, `INSERT INTO mascot_answers(season_id,round,person_id,entry_id,liked)
  SELECT v.season_id,v.round,v.person_id,c.entry_id,$5 FROM mascot_voters v JOIN mascot_candidates c USING(season_id,round)
  WHERE v.season_id=$1 AND v.round=$2 AND v.person_id=$3 AND NOT v.excluded AND c.entry_id=$4`, s.ID, s.Round, person, c.EntryID, *c.Like)
@@ -221,9 +211,12 @@ func vote(ctx context.Context, tx pgx.Tx, s domain.Season, person int64, c appli
 	if tag.RowsAffected() != 1 {
 		return domain.ErrForbidden
 	}
+	if s.Round == 1 {
+		return nil
+	}
 	var complete bool
 	err = tx.QueryRow(ctx, `SELECT
- (SELECT count(*) FROM mascot_answers WHERE season_id=$1 AND round=$2) =
+ (SELECT count(*) FROM mascot_answers JOIN mascot_voters USING(season_id,round,person_id) WHERE season_id=$1 AND round=$2 AND NOT excluded) =
  (SELECT count(*) FROM mascot_voters WHERE season_id=$1 AND round=$2 AND NOT excluded) *
  (SELECT count(*) FROM mascot_candidates WHERE season_id=$1 AND round=$2)`, s.ID, s.Round).Scan(&complete)
 	if err != nil {

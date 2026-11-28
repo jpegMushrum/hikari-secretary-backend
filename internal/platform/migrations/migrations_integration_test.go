@@ -59,8 +59,8 @@ func TestRunAppliesAllMigrationsToAnEmptySchema(t *testing.T) {
 	if err := conn.QueryRow(ctx, "SELECT COUNT(*) FROM schema_migrations").Scan(&count); err != nil {
 		t.Fatal(err)
 	}
-	if count != 24 {
-		t.Fatalf("applied migrations = %d, want 24", count)
+	if count != 25 {
+		t.Fatalf("applied migrations = %d, want 25", count)
 	}
 
 	for _, table := range []string{
@@ -82,8 +82,8 @@ func TestRunAppliesAllMigrationsToAnEmptySchema(t *testing.T) {
 
 }
 
-func TestOrderedGiftUpgradePreservesKnownAnswersAndDescriptions(t *testing.T) {
-	ctx, conn, directory := emptySchema(t)
+func migrateThrough(t *testing.T, ctx context.Context, conn *pgx.Conn, directory, lastVersion string) {
+	t.Helper()
 	previous := t.TempDir()
 	files, err := filepath.Glob(filepath.Join(directory, "*.up.sql"))
 	if err != nil {
@@ -91,7 +91,7 @@ func TestOrderedGiftUpgradePreservesKnownAnswersAndDescriptions(t *testing.T) {
 	}
 	for _, file := range files {
 		name := filepath.Base(file)
-		if strings.SplitN(name, "_", 2)[0] > "000016" {
+		if strings.SplitN(name, "_", 2)[0] > lastVersion {
 			continue
 		}
 		content, err := os.ReadFile(file)
@@ -105,6 +105,11 @@ func TestOrderedGiftUpgradePreservesKnownAnswersAndDescriptions(t *testing.T) {
 	if err := Run(ctx, conn, previous); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestOrderedGiftUpgradePreservesKnownAnswersAndDescriptions(t *testing.T) {
+	ctx, conn, directory := emptySchema(t)
+	migrateThrough(t, ctx, conn, directory, "000016")
 	if _, err := conn.Exec(ctx, "INSERT INTO santa_seasons DEFAULT VALUES"); err != nil {
 		t.Fatal(err)
 	}
@@ -126,6 +131,68 @@ func TestOrderedGiftUpgradePreservesKnownAnswersAndDescriptions(t *testing.T) {
 	}
 	if !slices.Equal(gifts, []string{"ready", "unknown", "not_ready", "unknown"}) || !descriptionsKept {
 		t.Fatalf("unexpected migrated gift data: %v, descriptions retained: %v", gifts, descriptionsKept)
+	}
+}
+
+func legacyRunoff(t *testing.T) (context.Context, *pgx.Conn, string) {
+	t.Helper()
+	ctx, conn, directory := emptySchema(t)
+	migrateThrough(t, ctx, conn, directory, "000024")
+	_, err := conn.Exec(ctx, `
+		INSERT INTO people(full_name) VALUES('Voter'),('Spectator');
+		INSERT INTO mascot_seasons(phase,round) VALUES('readiness',2);
+		INSERT INTO mascot_entries(season_id,person_id,name,description,approved)
+			VALUES(1,1,'Hoshi','Star',true),(1,1,'Tsuki','Moon',true);
+		INSERT INTO mascot_rounds(season_id,number,status) VALUES(1,1,'finished'),(1,2,'ready');
+		INSERT INTO mascot_candidates VALUES(1,1,1),(1,1,2),(1,2,1),(1,2,2);
+		INSERT INTO mascot_voters(season_id,round,person_id) VALUES(1,1,1),(1,1,2),(1,2,2);
+		INSERT INTO mascot_answers VALUES(1,1,1,1,false);`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ctx, conn, directory
+}
+
+func TestOpenVotingUpgradeStartsPendingRunoffWithFirstRoundVoters(t *testing.T) {
+	ctx, conn, directory := legacyRunoff(t)
+	if err := Run(ctx, conn, directory); err != nil {
+		t.Fatal(err)
+	}
+	var phase, status string
+	var voters []int64
+	var savedSkip bool
+	err := conn.QueryRow(ctx, `SELECT s.phase,r.status,
+		ARRAY(SELECT person_id FROM mascot_voters WHERE season_id=s.id AND round=2 AND NOT excluded ORDER BY person_id),
+		EXISTS(SELECT FROM mascot_answers WHERE season_id=s.id AND round=1 AND person_id=1 AND NOT liked)
+		FROM mascot_seasons s JOIN mascot_rounds r ON (r.season_id,r.number)=(s.id,s.round) WHERE s.id=1`).
+		Scan(&phase, &status, &voters, &savedSkip)
+	if err != nil || phase != "voting" || status != "voting" || !slices.Equal(voters, []int64{1}) || !savedSkip {
+		t.Fatalf("migrated runoff: phase=%s status=%s voters=%v skip retained=%t error=%v", phase, status, voters, savedSkip, err)
+	}
+}
+
+func TestOpenVotingUpgradeCompletesRunoffWhenRemainingElectorateHasFinished(t *testing.T) {
+	ctx, conn, directory := legacyRunoff(t)
+	_, err := conn.Exec(ctx, `
+		UPDATE mascot_seasons SET phase='voting' WHERE id=1;
+		UPDATE mascot_rounds SET status='voting' WHERE season_id=1 AND number=2;
+		INSERT INTO mascot_voters(season_id,round,person_id) VALUES(1,2,1);
+		INSERT INTO mascot_answers VALUES(1,2,1,1,false),(1,2,1,2,false),(1,2,2,2,true);`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Run(ctx, conn, directory); err != nil {
+		t.Fatal(err)
+	}
+	var phase, status string
+	var winner int64
+	var answers int
+	err = conn.QueryRow(ctx, `SELECT s.phase,r.status,s.winner_id,
+		(SELECT count(*) FROM mascot_answers WHERE season_id=s.id AND round=s.round)
+		FROM mascot_seasons s JOIN mascot_rounds r ON (r.season_id,r.number)=(s.id,s.round) WHERE s.id=1`).
+		Scan(&phase, &status, &winner, &answers)
+	if err != nil || phase != "results" || status != "finished" || winner != 2 || answers != 3 {
+		t.Fatalf("runoff tally after upgrade: phase=%s status=%s winner=%d answers=%d error=%v", phase, status, winner, answers, err)
 	}
 }
 

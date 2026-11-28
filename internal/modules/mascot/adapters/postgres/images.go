@@ -94,7 +94,7 @@ func (r *Repository) CanReadImage(ctx context.Context, person int64, admin bool,
  WHERE i.key=$1 AND i.state='stored' AND s.phase<>'closed' AND
  (CASE WHEN $3 THEN i.entry_id IS NOT NULL ELSE i.person_id=$2 OR
  EXISTS(SELECT FROM mascot_candidates c WHERE c.season_id=s.id AND c.entry_id=i.entry_id AND
- (s.phase='published' OR (s.phase='voting' AND s.round=c.round AND EXISTS(
- SELECT FROM mascot_voters v WHERE v.season_id=s.id AND v.round=s.round AND v.person_id=$2 AND NOT v.excluded)))) END))`, key, person, admin).Scan(&ok)
+ (s.phase='published' OR (s.phase='voting' AND s.round=c.round AND coalesce((
+ SELECT NOT v.excluded FROM mascot_voters v WHERE v.season_id=s.id AND v.round=s.round AND v.person_id=$2),s.round=1)))) END))`, key, person, admin).Scan(&ok)
 	return ok, err
 }

@@ -24,6 +24,12 @@ type Handler struct {
 	pool                    *pgxpool.Pool
 	reminders               []int
 	firstVisitAdminUsername string
+	serveEmoji              func(http.ResponseWriter, *http.Request, string)
+}
+type RouterOptions struct {
+	FirstVisitAdminUsername string
+	ReminderOptions         []int
+	ServeEmoji              func(http.ResponseWriter, *http.Request, string)
 }
 type personKey struct{}
 
@@ -34,11 +40,11 @@ func NewRouter(pool *pgxpool.Pool, reminderOptions ...int) http.Handler {
 }
 
 func NewRouterWithSanta(pool *pgxpool.Pool, seasonal santa.Service, reminderOptions ...int) http.Handler {
-	return NewSeasonalRouter(pool, seasonal, nil, "", reminderOptions...)
+	return NewSeasonalRouter(pool, seasonal, nil, RouterOptions{ReminderOptions: reminderOptions})
 }
 
-func NewSeasonalRouter(pool *pgxpool.Pool, seasonal santa.Service, mascot *mascotapi.Handler, firstVisitAdminUsername string, reminderOptions ...int) http.Handler {
-	h := &Handler{pool: pool, reminders: reminderOptions, firstVisitAdminUsername: firstVisitAdminUsername}
+func NewSeasonalRouter(pool *pgxpool.Pool, seasonal santa.Service, mascot *mascotapi.Handler, options RouterOptions) http.Handler {
+	h := &Handler{pool: pool, reminders: options.ReminderOptions, firstVisitAdminUsername: options.FirstVisitAdminUsername, serveEmoji: options.ServeEmoji}
 	if len(h.reminders) == 0 {
 		h.reminders = []int{30, 60, 120, 360, 1440}
 	}
@@ -61,6 +67,7 @@ func NewSeasonalRouter(pool *pgxpool.Pool, seasonal santa.Service, mascot *masco
 	mux.HandleFunc("GET "+base+"/events", h.events)
 	mux.HandleFunc("GET "+base+"/events/{id}", h.event)
 	mux.HandleFunc("GET "+base+"/events/{id}/media/{position}", h.media)
+	mux.HandleFunc("GET "+base+"/events/{id}/emoji/{emoji_id}", h.emoji)
 	mux.HandleFunc("POST "+base+"/events/{id}/registration", h.register)
 	mux.HandleFunc("PATCH "+base+"/events/{id}/registration", h.updateReminder)
 	mux.HandleFunc("DELETE "+base+"/events/{id}/registration", h.cancelRegistration)

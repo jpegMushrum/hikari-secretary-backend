@@ -38,6 +38,7 @@ import (
 	"github.com/jpegMushrum/hikari-secretary-backend/internal/platform/publicationmedia"
 	"github.com/jpegMushrum/hikari-secretary-backend/internal/platform/serviceauth"
 	"github.com/jpegMushrum/hikari-secretary-backend/internal/platform/telegramauth"
+	"github.com/jpegMushrum/hikari-secretary-backend/internal/platform/telegramemoji"
 )
 
 func main() {
@@ -114,6 +115,10 @@ func main() {
 		go cleanMascotUploads(ctx, mascotRepo, store, logger)
 	}
 	localSanta := cfg.Environment == "development" && cfg.TelegramBotToken == "local-miniapp-only-not-a-telegram-token"
+	var emoji *telegramemoji.Resolver
+	if !localSanta {
+		emoji = telegramemoji.New(cfg.TelegramBotToken)
+	}
 	var router http.Handler = httpapi.NewRouter(
 		pool,
 		telegramauth.NewValidator(cfg.TelegramBotToken, cfg.TelegramInitDataMaxAge),
@@ -121,8 +126,9 @@ func main() {
 		serviceauth.NewValidator(cfg.BotServiceToken),
 		peopleService,
 		botapi.NewRouter(pool, interactionService, publishingService, botapi.RouterOptions{AI: aiService, FirstVisitAdminUsername: cfg.FirstVisitAdminUsername}),
-		memberapi.NewSeasonalRouter(pool, santaService, mascot, cfg.FirstVisitAdminUsername, cfg.ReminderOptions...),
-		(&adminapi.Management{Pool: pool, Mascot: mascot, Santa: santaService, LocalSantaReset: localSanta, Publications: publishingService, AIEnabled: cfg.AI.Enabled,
+		memberapi.NewSeasonalRouter(pool, santaService, mascot, memberapi.RouterOptions{
+			FirstVisitAdminUsername: cfg.FirstVisitAdminUsername, ReminderOptions: cfg.ReminderOptions, ServeEmoji: emoji.Serve}),
+		(&adminapi.Management{Pool: pool, Mascot: mascot, Santa: santaService, ServeEmoji: emoji.Serve, LocalSantaReset: localSanta, Publications: publishingService, AIEnabled: cfg.AI.Enabled,
 			AIAutomationConfigured: cfg.AI.Enabled && cfg.AI.PublishTime != "", AILocation: location, AIPublishTime: cfg.AI.PublishTime}).Router(adminapi.NewRouter(eventsService)),
 	)
 	if localSanta {

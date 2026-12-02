@@ -25,7 +25,7 @@ func TestSeasonVisitsFollowPersonAndAccessibleSeason(t *testing.T) {
 	mascot := &mascotapi.Handler{Repo: mascotpg.NewRepository(db)}
 	auth := santaTestIdentities{"admin": {TelegramID: 41}, "alice": {TelegramID: 42}, "bob": {TelegramID: 43}}
 	handler := httpapi.NewRouter(db, auth, map[int64]struct{}{41: {}}, nil, nil, nil,
-		NewSeasonalRouter(db, santa, mascot, ""), (&adminapi.Management{Pool: db, Santa: santa, Mascot: mascot}).Router(http.NotFoundHandler()))
+		NewSeasonalRouter(db, santa, mascot, RouterOptions{}), (&adminapi.Management{Pool: db, Santa: santa, Mascot: mascot}).Router(http.NotFoundHandler()))
 
 	call := func(token, method, path, body string, status int) *httptest.ResponseRecorder {
 		t.Helper()

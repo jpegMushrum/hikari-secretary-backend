@@ -18,7 +18,7 @@ import (
 func TestFirstVisitRegistrationNotice(t *testing.T) {
 	pool := testPool(t)
 	const admin = "club_admin"
-	member := NewSeasonalRouter(pool, nil, nil, admin)
+	member := NewSeasonalRouter(pool, nil, nil, RouterOptions{FirstVisitAdminUsername: admin})
 	bot := botapi.NewRouter(pool, nil, publishing.NewService(publishingpg.NewRepository(pool)), botapi.RouterOptions{FirstVisitAdminUsername: admin})
 	if _, err := pool.Exec(context.Background(), `
 		INSERT INTO events(title,starts_at,ends_at) SELECT 'Meeting',now()+interval '2 days',now()+interval '3 days' FROM generate_series(1,2);

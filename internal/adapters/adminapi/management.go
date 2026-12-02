@@ -29,6 +29,7 @@ type Management struct {
 	Santa                  santa.Service
 	LocalSantaReset        bool
 	Pool                   *pgxpool.Pool
+	ServeEmoji             func(http.ResponseWriter, *http.Request, string)
 	Publications           *publishing.Service
 	AIEnabled              bool
 	AIAutomationConfigured bool
@@ -75,6 +76,7 @@ func (h *Management) Router(events http.Handler) http.Handler {
 	mux.HandleFunc("GET /api/v1/admin/publications/{id}", h.getPublication)
 	mux.HandleFunc("PUT /api/v1/admin/publications/{id}/settings", h.configurePublication)
 	mux.HandleFunc("GET /api/v1/admin/publications/{id}/media/{position}", h.publicationMedia)
+	mux.HandleFunc("GET /api/v1/admin/publications/{id}/emoji/{emoji_id}", h.publicationEmoji)
 	mux.HandleFunc("POST /api/v1/admin/publications/{id}/cancel", h.cancelPublication)
 	mux.HandleFunc("POST /api/v1/admin/publications/{id}/schedule", h.schedulePublication)
 	mux.HandleFunc("GET /api/v1/admin/feedback", h.listFeedback)

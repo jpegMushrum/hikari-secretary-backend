@@ -11,6 +11,7 @@ import (
 	"github.com/jpegMushrum/hikari-secretary-backend/internal/platform/database"
 	"github.com/jpegMushrum/hikari-secretary-backend/internal/platform/pagination"
 	"github.com/jpegMushrum/hikari-secretary-backend/internal/platform/publicationmedia"
+	"github.com/jpegMushrum/hikari-secretary-backend/internal/platform/telegramemoji"
 )
 
 // Each event has a single publication reference. Imported events need not
@@ -177,4 +178,26 @@ func (h *Handler) media(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	publicationmedia.Serve(w, r, h.pool, path)
+}
+
+func (h *Handler) emoji(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r)
+	emojiID := r.PathValue("emoji_id")
+	if !ok || !telegramemoji.ValidID(emojiID) {
+		writeError(w, 400, "invalid_request")
+		return
+	}
+	var preview announcementPreview
+	err := h.pool.QueryRow(r.Context(), "SELECT p.entities,p.rich_message"+eventFrom+
+		" WHERE "+visibleEvent+" AND ref.published AND p.id IS NOT NULL AND e.id=$2", personID(r), id).Scan(&preview.Entities, &preview.RichMessage)
+	if err != nil {
+		dbError(w, err)
+		return
+	}
+	preview.project()
+	if h.serveEmoji == nil || !telegramemoji.Contains(preview.Entities, preview.RichMessage, emojiID) {
+		writeError(w, 404, "not_found")
+		return
+	}
+	h.serveEmoji(w, r, emojiID)
 }

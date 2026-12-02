@@ -2,11 +2,13 @@ package memberapi
 
 import (
 	"net/url"
+
+	"github.com/jpegMushrum/hikari-secretary-backend/internal/platform/telegramemoji"
 )
 
 // previewNode projects Telegram rich-message nodes onto the fields rendered by
 // PublicationPreview. Never pass an untyped Telegram object to a member client.
-type previewObject map[string]any
+type previewObject = map[string]any
 
 func previewNodes(value any, depth int, project func(any, int) any) []any {
 	items, _ := value.([]any)
@@ -47,6 +49,13 @@ func previewText(value any, depth int) any {
 		}
 		kind, _ := node["type"].(string)
 		switch kind {
+		case "custom_emoji":
+			id, _ := node["custom_emoji_id"].(string)
+			if !telegramemoji.ValidID(id) {
+				return inner
+			}
+			alt, _ := node["alternative_text"].(string)
+			return previewObject{"type": kind, "custom_emoji_id": id, "alternative_text": alt}
 		case "bold", "italic", "underline", "strikethrough", "code", "monospace", "spoiler", "subscript", "superscript", "marked":
 			return previewObject{"type": kind, "text": inner}
 		case "url", "link":
@@ -131,7 +140,7 @@ func previewEntity(value any, _ int) any {
 	src, _ := value.(map[string]any)
 	kind, _ := src["type"].(string)
 	switch kind {
-	case "bold", "italic", "underline", "strikethrough", "code", "pre", "spoiler", "blockquote", "expandable_blockquote", "url", "mention", "text_link":
+	case "bold", "italic", "underline", "strikethrough", "code", "pre", "spoiler", "blockquote", "expandable_blockquote", "url", "mention", "text_link", "custom_emoji":
 	default:
 		return nil
 	}
@@ -141,6 +150,13 @@ func previewEntity(value any, _ int) any {
 		return nil
 	}
 	out := previewObject{"type": kind, "offset": offset, "length": length}
+	if kind == "custom_emoji" {
+		id, _ := src["custom_emoji_id"].(string)
+		if !telegramemoji.ValidID(id) {
+			return nil
+		}
+		out["custom_emoji_id"] = id
+	}
 	if kind == "text_link" {
 		out["url"] = previewURL(src["url"])
 	}

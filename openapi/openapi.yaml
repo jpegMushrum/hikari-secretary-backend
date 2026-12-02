@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Hikari Secretary Backend API
-  version: 0.6.2
+  version: 0.6.3
   description: |
     Внутренний API платформы Hikari Secretary. Административные предметные
     endpoints требуют проверенные Telegram Mini App credentials и роль
@@ -510,6 +510,23 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '503': {description: media_unavailable при недоступности или нарушении целостности S3-объекта}
+  /api/v1/member/events/{id}/emoji/{emoji_id}:
+    get:
+      summary: Получить изображение пользовательского эмодзи опубликованного анонса
+      description: Эмодзи должен входить в доступный участнику анонс мероприятия. Если изображение недоступно, клиент сохраняет исходный символ.
+      security: [{telegramInitData: []}]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: integer, format: int64, minimum: 1}}
+        - {name: emoji_id, in: path, required: true, schema: {type: string, pattern: '^[0-9]+$'}}
+      responses:
+        '200':
+          description: Статическое изображение или миниатюра пользовательского эмодзи
+          content:
+            'image/*':
+              schema: {type: string, format: binary}
+        '400': {description: Некорректный ID мероприятия или эмодзи}
+        '401': {description: Нужна действительная Telegram initData}
+        '404': {description: Анонс или изображение недоступны}
   /api/v1/member/events/{id}/registration:
     parameters:
       - {name: id, in: path, required: true, schema: {type: integer, format: int64, minimum: 1}}
@@ -2732,6 +2749,24 @@ paths:
         '403': {description: Не администратор}
         '404': {description: Файл отсутствует или находится вне разрешённых каталогов}
         '503': {description: media_unavailable при недоступности или нарушении целостности S3-объекта}
+  /api/v1/admin/publications/{id}/emoji/{emoji_id}:
+    get:
+      summary: Получить изображение пользовательского эмодзи для предпросмотра публикации
+      description: Эмодзи должен входить в анонс указанной публикации. Если изображение недоступно, клиент сохраняет исходный символ.
+      security: [{telegramInitData: []}]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: integer, format: int64, minimum: 1}}
+        - {name: emoji_id, in: path, required: true, schema: {type: string, pattern: '^[0-9]+$'}}
+      responses:
+        '200':
+          description: Статическое изображение или миниатюра пользовательского эмодзи
+          content:
+            'image/*':
+              schema: {type: string, format: binary}
+        '400': {description: Некорректный ID публикации или эмодзи}
+        '401': {description: Нужна действительная Telegram initData}
+        '403': {description: Не администратор}
+        '404': {description: Публикация или изображение недоступны}
   /api/v1/admin/ai/settings:
     get:
       summary: Настройки материалов ИИ и состояние подключения генератора

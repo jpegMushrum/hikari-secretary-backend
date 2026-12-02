@@ -74,7 +74,7 @@ func TestSantaRoutesProtectRolesDraftsAndAssignments(t *testing.T) {
 	}
 	var visibility map[string]any
 	call("alice", "GET", member+"/visibility", nil, 200, &visibility)
-	if visibility["visible"] != false || len(visibility) != 1 {
+	if visibility["visible"] != false || visibility["unvisited"] != false || len(visibility) != 2 {
 		t.Fatalf("preparation leaked to member: %v", visibility)
 	}
 	call("alice", "GET", member, nil, 404, nil)

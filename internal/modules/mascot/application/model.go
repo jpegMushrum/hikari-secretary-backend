@@ -7,6 +7,8 @@ import (
 )
 
 type Visibility struct {
+	SeasonID        int64      `json:"season_id,omitempty"`
+	Unvisited       bool       `json:"unvisited"`
 	Visible         bool       `json:"visible"`
 	SubmissionUntil *time.Time `json:"submission_until,omitempty"`
 }

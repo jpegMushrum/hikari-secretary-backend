@@ -84,15 +84,35 @@ func (s *Repository) Reset(ctx context.Context, id, revision, actor int64) error
 	})
 }
 
-func (s *Repository) VisibleSeason(ctx context.Context, admin bool) (*domain.Season, error) {
-	v, err := readSeason(s.db.QueryRow(ctx, "SELECT "+seasonColumns+" FROM santa_seasons WHERE status<>'closed' AND ($1 OR status='open')", admin))
-	if errors.Is(err, domain.ErrNotFound) {
-		return nil, nil
+func (s *Repository) Visibility(ctx context.Context, admin bool, telegramID int64) (application.Visibility, error) {
+	var v application.Visibility
+	err := s.db.QueryRow(ctx, `SELECT id, confirmed_revision IS NOT NULL, exchange_at, registration_until,
+		status='open' AND NOT EXISTS (
+			SELECT FROM santa_season_visits v JOIN telegram_identities t USING(person_id)
+			WHERE v.season_id=s.id AND t.telegram_user_id=$2)
+		FROM santa_seasons s WHERE status<>'closed' AND ($1 OR status='open')`, admin, telegramID).
+		Scan(&v.SeasonID, &v.Confirmed, &v.ExchangeAt, &v.RegistrationUntil, &v.Unvisited)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return application.Visibility{}, nil
 	}
-	if err != nil {
-		return nil, err
+	v.Visible = err == nil
+	return v, err
+}
+
+func (s *Repository) Visit(ctx context.Context, seasonID, personID int64) error {
+	if seasonID <= 0 || personID <= 0 {
+		return domain.ErrInvalid
 	}
-	return &v, nil
+	var available bool
+	err := s.db.QueryRow(ctx, `WITH available AS (
+		SELECT id FROM santa_seasons WHERE id=$1 AND status='open' FOR SHARE
+	), marked AS (
+		INSERT INTO santa_season_visits(season_id,person_id) SELECT id,$2 FROM available ON CONFLICT DO NOTHING
+	) SELECT EXISTS(SELECT FROM available)`, seasonID, personID).Scan(&available)
+	if err == nil && !available {
+		return domain.ErrNotFound
+	}
+	return err
 }
 
 const participantsFrom = ` FROM santa_participants sp JOIN people p ON p.id=sp.person_id

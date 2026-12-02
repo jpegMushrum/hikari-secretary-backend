@@ -39,19 +39,36 @@ func (r *Repository) Close(ctx context.Context, id int64) error {
 	return err
 }
 
-func (r *Repository) Visibility(ctx context.Context, admin bool) (application.Visibility, error) {
-	season, err := scanSeason(r.pool.QueryRow(ctx, "SELECT "+seasonColumns+" FROM mascot_seasons WHERE phase<>'closed' AND ($1 OR phase<>'preparation')", admin))
-	if errors.Is(err, domain.ErrNotFound) {
+func (r *Repository) Visibility(ctx context.Context, admin bool, telegramID int64) (application.Visibility, error) {
+	var view application.Visibility
+	err := r.pool.QueryRow(ctx, `SELECT id,
+		CASE WHEN phase='submissions' AND deadline>clock_timestamp() THEN deadline END,
+		phase<>'preparation' AND NOT EXISTS (
+			SELECT FROM mascot_season_visits v JOIN telegram_identities t USING(person_id)
+			WHERE v.season_id=s.id AND t.telegram_user_id=$2)
+		FROM mascot_seasons s WHERE phase<>'closed' AND ($1 OR phase<>'preparation')`, admin, telegramID).
+		Scan(&view.SeasonID, &view.SubmissionUntil, &view.Unvisited)
+	if errors.Is(err, pgx.ErrNoRows) {
 		return application.Visibility{}, nil
 	}
-	if err != nil {
-		return application.Visibility{}, err
+	view.Visible = err == nil
+	return view, err
+}
+
+func (r *Repository) Visit(ctx context.Context, seasonID, personID int64) error {
+	if seasonID <= 0 || personID <= 0 {
+		return domain.ErrInvalid
 	}
-	view := application.Visibility{Visible: true}
-	if season.Phase == "submissions" {
-		view.SubmissionUntil = season.Deadline
+	var available bool
+	err := r.pool.QueryRow(ctx, `WITH available AS (
+		SELECT id FROM mascot_seasons WHERE id=$1 AND phase NOT IN ('preparation','closed') FOR SHARE
+	), marked AS (
+		INSERT INTO mascot_season_visits(season_id,person_id) SELECT id,$2 FROM available ON CONFLICT DO NOTHING
+	) SELECT EXISTS(SELECT FROM available)`, seasonID, personID).Scan(&available)
+	if err == nil && !available {
+		return domain.ErrNotFound
 	}
-	return view, nil
+	return err
 }
 
 func current(ctx context.Context, tx pgx.Tx) (domain.Season, error) {

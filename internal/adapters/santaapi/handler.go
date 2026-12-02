@@ -57,6 +57,14 @@ func MountLocalReset(mux *http.ServeMux, service santa.Service) {
 func MountMember(mux *http.ServeMux, service santa.Service, personID func(*http.Request) int64) {
 	const base = "/api/v1/member/santa"
 	mux.HandleFunc("GET "+base+"/visibility", visibility(service, false))
+	mux.HandleFunc("POST "+base+"/visit", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			SeasonID int64 `json:"season_id"`
+		}
+		if decode(w, r, &body) {
+			respond(w, nil, service.Visit(r.Context(), body.SeasonID, personID(r)))
+		}
+	})
 	mux.HandleFunc("GET "+base, func(w http.ResponseWriter, r *http.Request) {
 		view, err := service.Member(r.Context(), personID(r))
 		respond(w, view, err)
@@ -71,17 +79,12 @@ func MountMember(mux *http.ServeMux, service santa.Service, personID func(*http.
 
 func visibility(service santa.Service, admin bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		season, err := service.VisibleSeason(r.Context(), admin)
-		data := map[string]any{"visible": season != nil}
-		if season != nil {
-			data["confirmed"] = season.Confirmed
-			if season.ExchangeAt != nil {
-				data["exchange_at"] = season.ExchangeAt
-			}
-			if season.RegistrationUntil != nil {
-				data["registration_until"] = season.RegistrationUntil
-			}
+		id, ok := requestcontext.TelegramID(r.Context())
+		if !ok {
+			write(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+			return
 		}
+		data, err := service.Visibility(r.Context(), admin, id)
 		respond(w, data, err)
 	}
 }

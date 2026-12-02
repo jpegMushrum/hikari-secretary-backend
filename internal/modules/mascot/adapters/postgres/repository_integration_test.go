@@ -408,8 +408,11 @@ func TestCreateRetryWithChangedContentConflicts(t *testing.T) {
 
 func TestMigrationReversible(t *testing.T) {
 	f := setup(t)
-	for _, suffix := range []string{"down", "up"} {
-		sql, err := os.ReadFile(filepath.Join("../../../../../migrations", "000018_mascot."+suffix+".sql"))
+	for _, file := range []string{
+		"000026_season_visits.down.sql", "000018_mascot.down.sql",
+		"000018_mascot.up.sql", "000026_season_visits.up.sql",
+	} {
+		sql, err := os.ReadFile(filepath.Join("../../../../../migrations", file))
 		requireOK(t, err)
 		_, err = f.pool.Exec(f.ctx, string(sql))
 		requireOK(t, err)

@@ -30,3 +30,12 @@ func Administrator(ctx context.Context) (telegramauth.Identity, bool) {
 	identity, ok := ctx.Value(administratorKey{}).(telegramauth.Identity)
 	return identity, ok
 }
+
+// TelegramID identifies the caller in either authenticated API.
+func TelegramID(ctx context.Context) (int64, bool) {
+	if m, ok := Member(ctx); ok {
+		return m.Telegram.TelegramID, true
+	}
+	a, ok := Administrator(ctx)
+	return a.TelegramID, ok
+}

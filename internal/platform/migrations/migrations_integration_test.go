@@ -59,8 +59,8 @@ func TestRunAppliesAllMigrationsToAnEmptySchema(t *testing.T) {
 	if err := conn.QueryRow(ctx, "SELECT COUNT(*) FROM schema_migrations").Scan(&count); err != nil {
 		t.Fatal(err)
 	}
-	if count != 25 {
-		t.Fatalf("applied migrations = %d, want 25", count)
+	if count != 26 {
+		t.Fatalf("applied migrations = %d, want 26", count)
 	}
 
 	for _, table := range []string{
@@ -69,7 +69,7 @@ func TestRunAppliesAllMigrationsToAnEmptySchema(t *testing.T) {
 		"ai_topic_settings", "ai_topic_jobs", "ai_topic_versions",
 		"santa_seasons", "santa_participants", "santa_pairs", "santa_wish_drafts",
 		"mascot_seasons", "mascot_entries", "mascot_images", "mascot_rounds",
-		"mascot_candidates", "mascot_voters", "mascot_answers",
+		"mascot_candidates", "mascot_voters", "mascot_answers", "santa_season_visits", "mascot_season_visits",
 	} {
 		var exists bool
 		if err := conn.QueryRow(ctx, `SELECT to_regclass($1) IS NOT NULL`, table).Scan(&exists); err != nil {

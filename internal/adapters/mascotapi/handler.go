@@ -15,7 +15,8 @@ import (
 )
 
 type Repository interface {
-	Visibility(context.Context, bool) (application.Visibility, error)
+	Visibility(context.Context, bool, int64) (application.Visibility, error)
+	Visit(context.Context, int64, int64) error
 	View(context.Context, int64, bool) (application.View, error)
 	ResultEntry(context.Context, int64, bool) (application.Entry, error)
 	Action(context.Context, int64, bool, application.Command) error
@@ -69,6 +70,14 @@ func localSeasonAction(action func(context.Context, int64) error) http.HandlerFu
 func (h *Handler) MountMember(mux *http.ServeMux, personID func(*http.Request) int64) {
 	const base = "/api/v1/member/mascot"
 	h.mount(mux, base, false, personID)
+	mux.HandleFunc("POST "+base+"/visit", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			SeasonID int64 `json:"season_id"`
+		}
+		if decode(w, r, &body) {
+			respond(w, nil, h.Repo.Visit(r.Context(), body.SeasonID, personID(r)))
+		}
+	})
 	mux.HandleFunc("POST "+base+"/images", func(w http.ResponseWriter, r *http.Request) { h.upload(w, r, personID(r)) })
 	mux.HandleFunc("DELETE "+base+"/images/{key}", func(w http.ResponseWriter, r *http.Request) {
 		respond(w, nil, h.Repo.DiscardOwnedUpload(r.Context(), personID(r), r.PathValue("key")))
@@ -77,7 +86,12 @@ func (h *Handler) MountMember(mux *http.ServeMux, personID func(*http.Request) i
 
 func (h *Handler) mount(mux *http.ServeMux, base string, admin bool, actor func(*http.Request) int64) {
 	mux.HandleFunc("GET "+base+"/visibility", func(w http.ResponseWriter, r *http.Request) {
-		visibility, err := h.Repo.Visibility(r.Context(), admin)
+		id, ok := requestcontext.TelegramID(r.Context())
+		if !ok {
+			respond(w, nil, domain.ErrForbidden)
+			return
+		}
+		visibility, err := h.Repo.Visibility(r.Context(), admin, id)
 		respond(w, visibility, err)
 	})
 	mux.HandleFunc("GET "+base, func(w http.ResponseWriter, r *http.Request) {

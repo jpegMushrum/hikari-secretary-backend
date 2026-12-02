@@ -34,6 +34,15 @@ type MemberView struct {
 	DraftWishes   string              `json:"draft_wishes"`
 }
 
+type Visibility struct {
+	Visible           bool       `json:"visible"`
+	SeasonID          int64      `json:"season_id,omitempty"`
+	Unvisited         bool       `json:"unvisited"`
+	Confirmed         *bool      `json:"confirmed,omitempty"`
+	ExchangeAt        *time.Time `json:"exchange_at,omitempty"`
+	RegistrationUntil *time.Time `json:"registration_until,omitempty"`
+}
+
 type AdminCommand struct {
 	Action            string        `json:"action"`
 	SeasonID          int64         `json:"season_id"`
@@ -59,7 +68,8 @@ type MemberCommand struct {
 
 // Service exposes the season operations shared by the administrative and member APIs.
 type Service interface {
-	VisibleSeason(ctx context.Context, admin bool) (*domain.Season, error)
+	Visibility(ctx context.Context, admin bool, telegramID int64) (Visibility, error)
+	Visit(ctx context.Context, seasonID, personID int64) error
 	Admin(ctx context.Context) (AdminView, error)
 	AdminAction(ctx context.Context, command AdminCommand) error
 	Member(ctx context.Context, personID int64) (MemberView, error)

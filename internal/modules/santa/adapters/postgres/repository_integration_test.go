@@ -85,7 +85,7 @@ func setup(t *testing.T) *fixture {
 	if err != nil || again.ID != f.id {
 		t.Fatalf("repeat activation: %+v, %v", again, err)
 	}
-	if v, err := f.VisibleSeason(ctx, false); err != nil || v != nil {
+	if v, err := f.Visibility(ctx, false, 1); err != nil || v.Visible {
 		t.Fatalf("preparation is visible: %+v, %v", v, err)
 	}
 	deadline := time.Now().Add(time.Hour)

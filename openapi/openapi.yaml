@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Hikari Secretary Backend API
-  version: 0.6.1
+  version: 0.6.2
   description: |
     Внутренний API платформы Hikari Secretary. Административные предметные
     endpoints требуют проверенные Telegram Mini App credentials и роль
@@ -120,6 +120,16 @@ paths:
           content:
             application/json: {schema: {$ref: '#/components/schemas/MascotVisibility'}}
         default: {description: 'Ошибка авторизации, доступа, данных или состояния конкурса'}
+  /api/v1/member/mascot/visit:
+    post:
+      summary: Отметить просмотр участником текущих выборов маскота
+      security: [{ telegramInitData: [] }]
+      requestBody: {$ref: '#/components/requestBodies/SeasonVisit'}
+      responses:
+        '204': {description: Просмотр учтён, включая повторный запрос}
+        '400': {description: Некорректный идентификатор или тело запроса}
+        '401': {description: Требуется авторизация}
+        '404': {description: Сезон недоступен участнику}
   /api/v1/member/mascot/results/entries/{id}:
     get:
       summary: Анонимная карточка из опубликованных результатов текущего сезона
@@ -182,6 +192,16 @@ paths:
               schema: { $ref: '#/components/schemas/SantaVisibility' }
         '401': { $ref: '#/components/responses/SantaUnauthorized' }
         '500': { $ref: '#/components/responses/SantaError' }
+  /api/v1/member/santa/visit:
+    post:
+      summary: Отметить просмотр участником текущего Тайного Санты
+      security: [{ telegramInitData: [] }]
+      requestBody: {$ref: '#/components/requestBodies/SeasonVisit'}
+      responses:
+        '204': {description: Просмотр учтён, включая повторный запрос}
+        '400': {description: Некорректный идентификатор или тело запроса}
+        '401': {description: Требуется авторизация}
+        '404': {description: Сезон недоступен участнику}
   /api/v1/member/santa:
     get:
       summary: Моё участие и назначение в открытом сезоне
@@ -3226,6 +3246,17 @@ paths:
         '401': {description: 'Требуется сервисный токен, код unauthorized'}
         '500': {description: 'Ошибка хранения, код internal_error'}
 components:
+  requestBodies:
+    SeasonVisit:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [season_id]
+            additionalProperties: false
+            properties:
+              season_id: {type: integer, format: int64, minimum: 1}
   responses:
     SantaInvalid:
       description: Некорректная команда или параметры.
@@ -3319,9 +3350,11 @@ components:
         revision: {"type":"integer","format":"int64","minimum":1}
     MascotVisibility:
       type: object
-      required: [visible]
+      required: [visible, unvisited]
       properties:
         visible: {type: boolean}
+        season_id: {type: integer, format: int64, description: Идентификатор видимого сезона.}
+        unvisited: {type: boolean, description: Участнику доступен сезон и он ещё не открывал его страницу.}
         submission_until: {type: string, format: date-time, description: Deadline while concept submissions are open.}
     MascotUpload:
       type: object
@@ -3440,10 +3473,12 @@ components:
           then: {required: [entry_id, like]}
     SantaVisibility:
       type: object
-      required: [visible]
-      description: Для скрытого сезона возвращается только visible=false. Открытый для роли сезон может дополнительно сообщать сроки и факт фиксации пар.
+      required: [visible, unvisited]
+      description: Для скрытого сезона оба флага равны false. Для видимого сезона возвращаются идентификатор и сведения о жеребьёвке и сроках.
       properties:
         visible: {type: boolean}
+        season_id: {type: integer, format: int64, description: Идентификатор видимого сезона.}
+        unvisited: {type: boolean, description: Участнику доступен сезон и он ещё не открывал его страницу.}
         confirmed: {type: boolean}
         registration_until: {type: string, format: date-time}
         exchange_at: {type: string, format: date-time}

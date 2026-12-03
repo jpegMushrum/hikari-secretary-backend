@@ -27,7 +27,7 @@ import (
 type Management struct {
 	Mascot                 *mascotapi.Handler
 	Santa                  santa.Service
-	LocalSantaReset        bool
+	LocalBrowser           bool
 	Pool                   *pgxpool.Pool
 	ServeEmoji             func(http.ResponseWriter, *http.Request, string)
 	Publications           *publishing.Service
@@ -41,11 +41,11 @@ func (h *Management) Router(events http.Handler) http.Handler {
 	mux := http.NewServeMux()
 	h.mountEventTemplates(mux)
 	if h.Mascot != nil {
-		h.Mascot.MountAdmin(mux, h.LocalSantaReset)
+		h.Mascot.MountAdmin(mux, h.LocalBrowser)
 	}
 	if h.Santa != nil {
 		santaapi.MountAdmin(mux, h.Santa)
-		if h.LocalSantaReset {
+		if h.LocalBrowser {
 			santaapi.MountLocalReset(mux, h.Santa)
 		}
 	}
@@ -170,7 +170,8 @@ func (h *Management) schedulePublication(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	var body struct {
-		ScheduledAt *time.Time `json:"scheduled_at"`
+		ScheduledAt  *time.Time `json:"scheduled_at"`
+		ExpectedMode string     `json:"expected_delivery_mode"`
 	}
 	if !decodeBody(w, r, &body) {
 		return
@@ -183,7 +184,12 @@ func (h *Management) schedulePublication(w http.ResponseWriter, r *http.Request)
 			return
 		}
 	}
-	changed, err := h.Publications.Schedule(r.Context(), id, when)
+	recipient, err := h.deliveryRecipient(r, id, body.ExpectedMode)
+	if err != nil {
+		managementError(w, err)
+		return
+	}
+	changed, err := h.Publications.ScheduleWithGuard(r.Context(), id, when, domain.ScheduleGuard{Mode: body.ExpectedMode, AdministratorID: recipient})
 	if err != nil {
 		managementError(w, err)
 		return

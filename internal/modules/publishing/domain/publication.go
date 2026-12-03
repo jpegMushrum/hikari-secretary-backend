@@ -2,6 +2,7 @@ package domain
 
 import (
 	"errors"
+	"strconv"
 	"time"
 )
 
@@ -26,7 +27,21 @@ type Target struct {
 	Key, Name, Destination string
 	MessageThreadID        *int64
 }
+
+const AdminDM = "admin_dm"
+
+// ScheduleGuard binds confirmation to the selected mode and personal recipient.
+type ScheduleGuard struct {
+	Mode            string
+	AdministratorID int64
+}
+
+func AdminDMTarget(adminID int64) Target {
+	return Target{Key: AdminDM, Name: "Личный чат администратора", Destination: strconv.FormatInt(adminID, 10)}
+}
+
 type Draft struct {
+	PrivateDelivery   bool  // New interactive Telegram drafts are returned to their creator.
 	ID                int64 // Nonzero replaces an existing draft under a row lock.
 	Targets           []Target
 	CreatorTelegramID int64
@@ -55,6 +70,7 @@ type Publication struct {
 }
 
 type Delivery struct {
+	DeliveryMode      string           `json:"delivery_mode"`
 	ID                int64            `json:"id"`
 	PublicationID     int64            `json:"publication_id"`
 	CreatorTelegramID int64            `json:"creator_telegram_id"`

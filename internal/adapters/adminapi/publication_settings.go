@@ -9,6 +9,24 @@ import (
 	"time"
 )
 
+// The local browser signs in as a synthetic administrator with no Telegram
+// chat. Its personal delivery goes to the administrator who sent the draft.
+func (h *Management) deliveryRecipient(r *http.Request, id int64, mode string) (int64, error) {
+	actor := administratorID(r)
+	if !h.LocalBrowser || mode != domain.AdminDM {
+		return actor, nil
+	}
+	var creator int64
+	var source string
+	if err := h.Pool.QueryRow(r.Context(), "SELECT creator_telegram_id,source FROM publications WHERE id=$1", id).Scan(&creator, &source); err != nil {
+		return 0, err
+	}
+	if actor <= 0 || creator <= 0 || creator == actor || source != "admin" {
+		return 0, domain.ErrInvalidState
+	}
+	return creator, nil
+}
+
 // Only configuration is accepted: original Telegram content is never rewritten.
 func (h *Management) configurePublication(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(r)
@@ -33,10 +51,14 @@ func (h *Management) configurePublication(w http.ResponseWriter, r *http.Request
 		writeError(w, 400, "invalid_request")
 		return
 	}
-	available, err := configuredTargets()
-	if err != nil {
-		managementError(w, err)
-		return
+	var available []domain.Target
+	var err error
+	if body.Mode != domain.AdminDM {
+		available, err = configuredTargets()
+		if err != nil {
+			managementError(w, err)
+			return
+		}
 	}
 	targets := []domain.Target{}
 	seen := map[string]bool{}
@@ -58,7 +80,29 @@ func (h *Management) configurePublication(w http.ResponseWriter, r *http.Request
 	if body.Mode == "" {
 		body.Mode = "separate"
 	}
-	if (body.Mode != "forward" && body.Mode != "separate") || (body.Mode == "forward" && (len(targets) > 1 || len(body.Reposts) > 0 && len(targets) != 1)) || (body.Mode == "separate" && len(body.Reposts) != 0) || len(body.Reposts) > 100 {
+	switch body.Mode {
+	case domain.AdminDM:
+		if len(body.TargetKeys) > 0 || len(body.Reposts) > 0 || administratorID(r) <= 0 {
+			writeError(w, 400, "invalid_request")
+			return
+		}
+		recipient, err := h.deliveryRecipient(r, id, body.Mode)
+		if err != nil {
+			managementError(w, err)
+			return
+		}
+		targets = []domain.Target{domain.AdminDMTarget(recipient)}
+	case "forward":
+		if len(targets) > 1 || len(body.Reposts) > 0 && len(targets) != 1 || len(body.Reposts) > 100 {
+			writeError(w, 400, "invalid_request")
+			return
+		}
+	case "separate":
+		if len(body.Reposts) > 0 {
+			writeError(w, 400, "invalid_request")
+			return
+		}
+	default:
 		writeError(w, 400, "invalid_request")
 		return
 	}

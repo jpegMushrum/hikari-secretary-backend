@@ -114,9 +114,9 @@ func main() {
 		mascot.Objects = store
 		go cleanMascotUploads(ctx, mascotRepo, store, logger)
 	}
-	localSanta := cfg.Environment == "development" && cfg.TelegramBotToken == "local-miniapp-only-not-a-telegram-token"
+	localBrowser := cfg.Environment == "development" && cfg.TelegramBotToken == "local-miniapp-only-not-a-telegram-token"
 	var emoji *telegramemoji.Resolver
-	if !localSanta {
+	if !localBrowser {
 		emoji = telegramemoji.New(cfg.TelegramBotToken)
 	}
 	var router http.Handler = httpapi.NewRouter(
@@ -128,10 +128,10 @@ func main() {
 		botapi.NewRouter(pool, interactionService, publishingService, botapi.RouterOptions{AI: aiService, FirstVisitAdminUsername: cfg.FirstVisitAdminUsername}),
 		memberapi.NewSeasonalRouter(pool, santaService, mascot, memberapi.RouterOptions{
 			FirstVisitAdminUsername: cfg.FirstVisitAdminUsername, ReminderOptions: cfg.ReminderOptions, ServeEmoji: emoji.Serve}),
-		(&adminapi.Management{Pool: pool, Mascot: mascot, Santa: santaService, ServeEmoji: emoji.Serve, LocalSantaReset: localSanta, Publications: publishingService, AIEnabled: cfg.AI.Enabled,
+		(&adminapi.Management{Pool: pool, Mascot: mascot, Santa: santaService, ServeEmoji: emoji.Serve, LocalBrowser: localBrowser, Publications: publishingService, AIEnabled: cfg.AI.Enabled,
 			AIAutomationConfigured: cfg.AI.Enabled && cfg.AI.PublishTime != "", AILocation: location, AIPublishTime: cfg.AI.PublishTime}).Router(adminapi.NewRouter(eventsService)),
 	)
-	if localSanta {
+	if localBrowser {
 		mux := http.NewServeMux()
 		mux.Handle("GET /internal/dev/santa-notifications/{telegram_id}", localSantaInbox(pool, cfg.BotServiceToken))
 		mux.Handle("/", router)

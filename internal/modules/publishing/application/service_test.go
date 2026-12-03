@@ -18,6 +18,8 @@ type fakeRepository struct {
 	scheduledDraft domain.ScheduledDraft
 }
 
+func (r *fakeRepository) SetDeliveryMode(context.Context, int64, string, int64) error { return nil }
+
 func (r *fakeRepository) CreateScheduled(_ context.Context, draft domain.ScheduledDraft) (int64, error) {
 	r.scheduledDraft = draft
 	return 43, nil
@@ -32,7 +34,7 @@ func (r *fakeRepository) ToggleTarget(_ context.Context, id int64, target domain
 	r.toggled = target
 	return nil
 }
-func (r *fakeRepository) Schedule(_ context.Context, id int64, at time.Time) (bool, error) {
+func (r *fakeRepository) Schedule(_ context.Context, id int64, at time.Time, _ domain.ScheduleGuard) (bool, error) {
 	r.publicationID = id
 	r.scheduledAt = at
 	return r.scheduleResult, r.scheduleErr

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Hikari Secretary Backend API
-  version: 0.6.3
+  version: 0.6.4
   description: |
     Внутренний API платформы Hikari Secretary. Административные предметные
     endpoints требуют проверенные Telegram Mini App credentials и роль
@@ -1544,7 +1544,7 @@ paths:
                       properties:
                         position: {type: integer, minimum: 0}
                         url: {type: string, description: Защищённый относительный URL; нужен Authorization}
-                  delivery_mode: {type: string, enum: [forward, separate]}
+                  delivery_mode: {type: string, enum: [forward, separate, admin_dm]}
                   reposts: {type: array, items: {$ref: '#/components/schemas/PublicationRepost'}}
                   deliveries:
                     type: array
@@ -1552,7 +1552,9 @@ paths:
                       type: object
                       properties:
                         id: {type: integer, format: int64}
-                        can_forward: {type: boolean, description: Доступен полный набор Telegram ID отправленного оригинала}
+                        target_key: {type: string, description: Ключ площадки или admin_dm для личной доставки}
+                        url: {type: [string, 'null'], format: uri, description: Ссылка на отправку в Telegram. Для личной доставки возвращается null.}
+                        can_forward: {type: boolean, description: Доступна пересылка через очередь. Для личной доставки возвращается false.}
                   "event":
                     "type":
                       - "object"
@@ -1690,7 +1692,8 @@ paths:
               "additionalProperties": false
   /api/v1/admin/publications/{id}/schedule:
     "post":
-      "summary": "Schedule; empty object means publish immediately"
+      "summary": "Поставить анонс в очередь доставки"
+      "description": "Если ожидаемый режим отличается от сохранённого или адресат личной доставки отличается от ожидаемого получателя, возвращается 409 invalid_state. В production получатель определяется по Telegram ID авторизованного администратора, через локальный gateway — по Telegram ID создателя черновика."
       "security":
         -
           "telegramInitData":
@@ -1768,6 +1771,11 @@ paths:
                     - "string"
                     - "null"
                   "format": "date-time"
+                  "description": "При отсутствии или значении null анонс ставится в очередь на ближайшую отправку."
+                expected_delivery_mode:
+                  type: string
+                  enum: [forward, separate, admin_dm]
+                  description: Режим, который администратор подтвердил перед постановкой в очередь. Для личной доставки требуется admin_dm.
   /api/v1/admin/publications/{id}/cancel:
     "post":
       "summary": "Cancel draft or pending publication"
@@ -2228,6 +2236,7 @@ paths:
   /api/v1/admin/publications/{id}/reposts:
     post:
       summary: Запланировать репост успешно отправленного оригинала
+      description: Для публикаций в режиме admin_dm возвращается 409 invalid_state.
       security: [{"telegramInitData":[]}]
       parameters:
         - {"name":"id","in":"path","required":true,"schema":{"type":"integer","format":"int64","minimum":1}}
@@ -2670,7 +2679,7 @@ paths:
   /api/v1/admin/publications/{id}/settings:
     put:
       summary: Настроить цели и мероприятие черновика без изменения сообщения
-      description: Одна транзакция. Telegram entities, rich_message, медиа и source сохраняются. Отсутствующий/null event сохраняет существующую связь, не отключает регистрацию.
+      description: Одна транзакция. Telegram entities, rich_message, медиа и source сохраняются. Отсутствующий/null event сохраняет существующую связь, не отключает регистрацию. В режиме admin_dm получатель определяется по Telegram ID авторизованного администратора в production и по Telegram ID создателя черновика через локальный gateway.
       security: [{telegramInitData: []}]
       parameters:
         - name: id
@@ -2690,8 +2699,8 @@ paths:
                   type: array
                   uniqueItems: true
                   items: {type: string}
-                  description: Только ключи из GET /targets. Пустой массив разрешён для черновика.
-                delivery_mode: {type: string, enum: [forward, separate], default: separate}
+                  description: Только ключи из GET /targets. В режиме admin_dm требуется пустой массив.
+                delivery_mode: {type: string, enum: [forward, separate, admin_dm], default: separate}
                 reposts:
                   type: array
                   maxItems: 100

@@ -175,7 +175,7 @@ func TestMascotImageRoutesAndRoleBoundaries(t *testing.T) {
 		t.Fatalf("production router exposes test reset: %d", w.Code)
 	}
 	router = httpapi.NewRouter(db, auth, map[int64]struct{}{401: {}}, nil, nil, nil, NewSeasonalRouter(db, nil, api, RouterOptions{}),
-		(&adminapi.Management{Pool: db, Mascot: api, LocalSantaReset: true}).Router(http.NotFoundHandler()))
+		(&adminapi.Management{Pool: db, Mascot: api, LocalBrowser: true}).Router(http.NotFoundHandler()))
 	check(call("bob", "POST", resetPath, reset), 403)
 	check(call("admin", "POST", resetPath, []byte("{}")), 400)
 	check(call("admin", "POST", resetPath, reset), 204)

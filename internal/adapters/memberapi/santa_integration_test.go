@@ -196,7 +196,7 @@ func TestSantaRoutesProtectRolesDraftsAndAssignments(t *testing.T) {
 	call("admin", "POST", admin, map[string]any{"action": "close", "season_id": season.ID, "revision": resumed.Season.Revision}, 400, nil)
 	call("admin", "POST", admin+"/reset", reset, 404, nil)
 	handler = httpapi.NewRouter(pool, auth, map[int64]struct{}{41: {}}, nil, nil, nil,
-		NewRouterWithSanta(pool, service), (&adminapi.Management{Pool: pool, Santa: service, LocalSantaReset: true}).Router(http.NotFoundHandler()))
+		NewRouterWithSanta(pool, service), (&adminapi.Management{Pool: pool, Santa: service, LocalBrowser: true}).Router(http.NotFoundHandler()))
 	call("", "POST", admin+"/reset", reset, 401, nil)
 	call("alice", "POST", admin+"/reset", reset, 403, nil)
 	call("admin", "POST", admin+"/reset", map[string]any{"season_id": season.ID, "revision": resumed.Season.Revision - 1}, 409, nil)

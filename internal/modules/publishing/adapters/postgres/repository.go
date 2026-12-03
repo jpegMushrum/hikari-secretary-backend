@@ -73,8 +73,13 @@ func (r *Repository) CreateDraft(ctx context.Context, draft domain.Draft) (int64
 			return 0, err
 		}
 	}
-	if draft.ID == 0 && len(draft.Targets) > 0 {
-		if _, err = tx.Exec(ctx, `UPDATE publications SET delivery_mode='separate' WHERE id=$1`, id); err != nil {
+	if draft.ID == 0 && (draft.PrivateDelivery || len(draft.Targets) > 0) {
+		mode := "separate"
+		if draft.PrivateDelivery {
+			mode = domain.AdminDM
+			draft.Targets = []domain.Target{domain.AdminDMTarget(draft.CreatorTelegramID)}
+		}
+		if _, err = tx.Exec(ctx, `UPDATE publications SET delivery_mode=$2 WHERE id=$1`, id, mode); err != nil {
 			return 0, err
 		}
 	}
@@ -217,11 +222,11 @@ func (r *Repository) ToggleTarget(ctx context.Context, publicationID int64, targ
 		return err
 	}
 	defer tx.Rollback(ctx)
-	var status string
-	if err = tx.QueryRow(ctx, `SELECT status FROM publications WHERE id=$1 FOR UPDATE`, publicationID).Scan(&status); err != nil {
+	var status, mode string
+	if err = tx.QueryRow(ctx, `SELECT status,delivery_mode FROM publications WHERE id=$1 FOR UPDATE`, publicationID).Scan(&status, &mode); err != nil {
 		return err
 	}
-	if status != string(domain.StatusDraft) {
+	if status != string(domain.StatusDraft) || mode == domain.AdminDM {
 		return domain.ErrInvalidState
 	}
 	// The chat wizard manages independent deliveries for each selected target.
@@ -250,7 +255,34 @@ func (r *Repository) ToggleTarget(ctx context.Context, publicationID int64, targ
 	return tx.Commit(ctx)
 }
 
-func (r *Repository) Schedule(ctx context.Context, publicationID int64, when time.Time) (bool, error) {
+// SetDeliveryMode handles explicit mode changes from the Telegram chat wizard.
+func (r *Repository) SetDeliveryMode(ctx context.Context, id int64, mode string, adminID int64) error {
+	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+		var status, currentMode string
+		if err := tx.QueryRow(ctx, "SELECT status,delivery_mode FROM publications WHERE id=$1 FOR UPDATE", id).Scan(&status, &currentMode); err != nil {
+			return err
+		}
+		if status != "draft" {
+			return domain.ErrInvalidState
+		}
+		if mode == "separate" && currentMode == mode {
+			return nil
+		}
+		if _, err := tx.Exec(ctx, "DELETE FROM publication_deliveries WHERE publication_id=$1", id); err != nil {
+			return err
+		}
+		if mode == domain.AdminDM {
+			t := domain.AdminDMTarget(adminID)
+			if _, err := tx.Exec(ctx, "INSERT INTO publication_deliveries(publication_id,target_key,target_name,destination) VALUES($1,$2,$3,$4)", id, t.Key, t.Name, t.Destination); err != nil {
+				return err
+			}
+		}
+		_, err := tx.Exec(ctx, "UPDATE publications SET delivery_mode=$2 WHERE id=$1", id, mode)
+		return err
+	})
+}
+
+func (r *Repository) Schedule(ctx context.Context, publicationID int64, when time.Time, guard domain.ScheduleGuard) (bool, error) {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return false, err
@@ -262,6 +294,22 @@ func (r *Repository) Schedule(ctx context.Context, publicationID int64, when tim
 	}
 	if status != "draft" {
 		return false, nil
+	}
+	if guard.Mode != "" && mode != guard.Mode {
+		return false, domain.ErrInvalidState
+	}
+	if mode == domain.AdminDM {
+		if guard.Mode != domain.AdminDM || guard.AdministratorID <= 0 {
+			return false, domain.ErrInvalidState
+		}
+		var confirmed bool
+		if err = tx.QueryRow(ctx, `SELECT count(*)=1 AND count(*) FILTER(WHERE destination=$2 AND message_thread_id IS NULL)=1
+			FROM publication_deliveries WHERE publication_id=$1`, publicationID, fmt.Sprint(guard.AdministratorID)).Scan(&confirmed); err != nil {
+			return false, err
+		}
+		if !confirmed {
+			return false, domain.ErrInvalidState
+		}
 	}
 	var invalidEvent bool
 	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM events e JOIN event_publication_references ref ON ref.event_id=e.id WHERE ref.external_publication_id=$1 AND (e.status<>'active' OR e.starts_at<=$2 OR e.starts_at<=NOW()))`, fmt.Sprint(publicationID), when).Scan(&invalidEvent); err != nil {
@@ -357,7 +405,7 @@ func (r *Repository) Publication(ctx context.Context, id int64) (map[string]any,
 		if err = deliveryRows.Scan(&did, &key, &name, &dest, &thread, &status, &attempts, &next, &external, &last, &published, &ids); err != nil {
 			return nil, false, err
 		}
-		deliveries = append(deliveries, map[string]any{"id": did, "target_key": key, "target_name": name, "destination": dest, "message_thread_id": thread, "status": status, "attempts": attempts, "next_attempt_at": next, "external_id": external, "last_error": last, "published_at": published, "url": TelegramMessageLink(dest, thread, external), "can_forward": status == "sent" && len(ids) > 0})
+		deliveries = append(deliveries, map[string]any{"id": did, "target_key": key, "target_name": name, "destination": dest, "message_thread_id": thread, "status": status, "attempts": attempts, "next_attempt_at": next, "external_id": external, "last_error": last, "published_at": published, "url": TelegramMessageLink(dest, thread, external), "can_forward": p.mode != domain.AdminDM && status == "sent" && len(ids) > 0})
 	}
 	if err = deliveryRows.Err(); err != nil {
 		return nil, false, err
@@ -402,7 +450,7 @@ func (r *Repository) ClaimDue(ctx context.Context) (*domain.Delivery, error) {
 	defer tx.Rollback(ctx)
 	var d domain.Delivery
 	var entities, rich []byte
-	err = tx.QueryRow(ctx, `SELECT d.id,d.publication_id,p.creator_telegram_id,d.target_key,d.target_name,d.destination,d.message_thread_id,d.attempts,p.text,p.entities,p.rich_message,EXISTS(SELECT 1 FROM event_publication_references e WHERE e.external_publication_id=p.id::text AND e.published=FALSE) FROM publication_deliveries d JOIN publications p ON p.id=d.publication_id WHERE p.status='scheduled' AND d.status IN ('pending','retry') AND d.platform='telegram' AND p.scheduled_at<=NOW() AND d.next_attempt_at<=NOW() AND NOT EXISTS (SELECT 1 FROM ai_topic_jobs j WHERE j.publication_id=p.id AND j.regeneration_requested_by IS NOT NULL AND j.status IN ('pending','generating','retry')) ORDER BY d.next_attempt_at,d.id FOR UPDATE SKIP LOCKED LIMIT 1`).Scan(&d.ID, &d.PublicationID, &d.CreatorTelegramID, &d.TargetKey, &d.TargetName, &d.Destination, &d.MessageThreadID, &d.Attempts, &d.Text, &entities, &rich, &d.EventEnabled)
+	err = tx.QueryRow(ctx, `SELECT d.id,d.publication_id,p.creator_telegram_id,p.delivery_mode,d.target_key,d.target_name,d.destination,d.message_thread_id,d.attempts,p.text,p.entities,p.rich_message,EXISTS(SELECT 1 FROM event_publication_references e WHERE e.external_publication_id=p.id::text AND e.published=FALSE) FROM publication_deliveries d JOIN publications p ON p.id=d.publication_id WHERE p.status='scheduled' AND d.status IN ('pending','retry') AND d.platform='telegram' AND p.scheduled_at<=NOW() AND d.next_attempt_at<=NOW() AND NOT EXISTS (SELECT 1 FROM ai_topic_jobs j WHERE j.publication_id=p.id AND j.regeneration_requested_by IS NOT NULL AND j.status IN ('pending','generating','retry')) ORDER BY d.next_attempt_at,d.id FOR UPDATE SKIP LOCKED LIMIT 1`).Scan(&d.ID, &d.PublicationID, &d.CreatorTelegramID, &d.DeliveryMode, &d.TargetKey, &d.TargetName, &d.Destination, &d.MessageThreadID, &d.Attempts, &d.Text, &entities, &rich, &d.EventEnabled)
 	if err != nil {
 		if err.Error() == "no rows in result set" {
 			return nil, tx.Commit(ctx)

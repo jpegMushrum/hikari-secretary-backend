@@ -12,7 +12,8 @@ type Repository interface {
 	CreateDraft(context.Context, domain.Draft) (int64, error)
 	CreateScheduled(context.Context, domain.ScheduledDraft) (int64, error)
 	ToggleTarget(context.Context, int64, domain.Target) error
-	Schedule(context.Context, int64, time.Time) (bool, error)
+	SetDeliveryMode(context.Context, int64, string, int64) error
+	Schedule(context.Context, int64, time.Time, domain.ScheduleGuard) (bool, error)
 	Publication(context.Context, int64) (map[string]any, bool, error)
 	Queue(context.Context, int) ([]map[string]any, error)
 	Cancel(context.Context, int64) (bool, error)
@@ -120,9 +121,18 @@ func (s *Service) ToggleTarget(ctx context.Context, publicationID int64, target 
 	}
 	return s.repository.ToggleTarget(ctx, publicationID, target)
 }
+func (s *Service) SetDeliveryMode(ctx context.Context, publicationID int64, mode string, adminID int64) error {
+	if publicationID <= 0 || adminID <= 0 || (mode != domain.AdminDM && mode != "separate") {
+		return fmt.Errorf("invalid publication mode")
+	}
+	return s.repository.SetDeliveryMode(ctx, publicationID, mode, adminID)
+}
 func (s *Service) Schedule(ctx context.Context, publicationID int64, when time.Time) (bool, error) {
+	return s.ScheduleWithGuard(ctx, publicationID, when, domain.ScheduleGuard{})
+}
+func (s *Service) ScheduleWithGuard(ctx context.Context, publicationID int64, when time.Time, guard domain.ScheduleGuard) (bool, error) {
 	if publicationID <= 0 {
 		return false, fmt.Errorf("publication id is required")
 	}
-	return s.repository.Schedule(ctx, publicationID, when.UTC())
+	return s.repository.Schedule(ctx, publicationID, when.UTC(), guard)
 }

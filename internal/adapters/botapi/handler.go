@@ -98,6 +98,7 @@ func NewRouter(pool *pgxpool.Pool, flows *interactions.Service, publications *pu
 	mux.HandleFunc("GET /publications", h.listPublications)
 	mux.HandleFunc("GET /publications/{id}", h.getPublication)
 	mux.HandleFunc("POST /publications/{id}/targets/toggle", h.togglePublicationTarget)
+	mux.HandleFunc("PUT /publications/{id}/delivery-mode", h.setPublicationDeliveryMode)
 	mux.HandleFunc("POST /publications/{id}/schedule", h.schedulePublication)
 	mux.HandleFunc("POST /publications/{id}/cancel", h.cancelPublication)
 	mux.HandleFunc("POST /reposts/claim", h.claimRepost)
@@ -515,7 +516,7 @@ func (h *Handler) createPublication(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &body) {
 		return
 	}
-	id, err := h.publications.CreateDraft(r.Context(), domain.Draft{CreatorTelegramID: body.CreatorID, Text: body.Text, Entities: body.Entities, RichMessage: body.RichMessage, Media: mediaFromPaths(body.MediaPaths), Source: body.Source, SourceKey: body.SourceKey})
+	id, err := h.publications.CreateDraft(r.Context(), domain.Draft{PrivateDelivery: true, CreatorTelegramID: body.CreatorID, Text: body.Text, Entities: body.Entities, RichMessage: body.RichMessage, Media: mediaFromPaths(body.MediaPaths), Source: body.Source, SourceKey: body.SourceKey})
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_request")
 		return
@@ -628,10 +629,32 @@ func (h *Handler) togglePublicationTarget(w http.ResponseWriter, r *http.Request
 	}
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
+func (h *Handler) setPublicationDeliveryMode(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathInt64(r, "id")
+	var body struct {
+		Mode            string `json:"delivery_mode"`
+		AdministratorID int64  `json:"administrator_id"`
+	}
+	if !ok || !decodeJSON(w, r, &body) || body.AdministratorID <= 0 || (body.Mode != domain.AdminDM && body.Mode != "separate") {
+		writeError(w, 400, "invalid_request")
+		return
+	}
+	if err := h.publications.SetDeliveryMode(r.Context(), id, body.Mode, body.AdministratorID); err != nil {
+		if errors.Is(err, domain.ErrInvalidState) || errors.Is(err, pgx.ErrNoRows) {
+			writeError(w, 409, "invalid_state")
+		} else {
+			writeError(w, 500, "internal_error")
+		}
+		return
+	}
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
 func (h *Handler) schedulePublication(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathInt64(r, "id")
 	var body struct {
-		ScheduledAt string `json:"scheduled_at"`
+		ScheduledAt     string `json:"scheduled_at"`
+		ExpectedMode    string `json:"expected_delivery_mode"`
+		AdministratorID int64  `json:"administrator_id"`
 	}
 	if !ok || !decodeJSON(w, r, &body) {
 		writeError(w, 400, "invalid_request")
@@ -642,8 +665,16 @@ func (h *Handler) schedulePublication(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "invalid_request")
 		return
 	}
-	scheduled, err := h.publications.Schedule(r.Context(), id, at)
+	if body.ExpectedMode == domain.AdminDM && body.AdministratorID <= 0 {
+		writeError(w, 400, "invalid_request")
+		return
+	}
+	scheduled, err := h.publications.ScheduleWithGuard(r.Context(), id, at, domain.ScheduleGuard{Mode: body.ExpectedMode, AdministratorID: body.AdministratorID})
 	if err != nil {
+		if errors.Is(err, domain.ErrInvalidState) {
+			writeError(w, 409, "invalid_state")
+			return
+		}
 		if errors.Is(err, domain.ErrPendingPublicationLimit) {
 			writeError(w, http.StatusConflict, "capacity_limit")
 			return

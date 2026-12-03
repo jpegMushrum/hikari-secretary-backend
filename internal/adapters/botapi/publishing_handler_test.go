@@ -33,7 +33,10 @@ func (r *publishingRepositoryStub) CreateScheduled(_ context.Context, draft doma
 func (r *publishingRepositoryStub) ToggleTarget(context.Context, int64, domain.Target) error {
 	return nil
 }
-func (r *publishingRepositoryStub) Schedule(context.Context, int64, time.Time) (bool, error) {
+func (r *publishingRepositoryStub) SetDeliveryMode(context.Context, int64, string, int64) error {
+	return nil
+}
+func (r *publishingRepositoryStub) Schedule(context.Context, int64, time.Time, domain.ScheduleGuard) (bool, error) {
 	return true, nil
 }
 func (r *publishingRepositoryStub) Publication(context.Context, int64) (map[string]any, bool, error) {

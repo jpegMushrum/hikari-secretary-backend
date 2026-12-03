@@ -77,11 +77,11 @@ func lockRepostPublication(r *http.Request, tx pgx.Tx, id int64) error {
 	if err = rows.Err(); err != nil {
 		return err
 	}
-	var status string
-	if err = tx.QueryRow(r.Context(), `SELECT status FROM publications WHERE id=$1 FOR SHARE`, id).Scan(&status); err != nil {
+	var status, mode string
+	if err = tx.QueryRow(r.Context(), `SELECT status,delivery_mode FROM publications WHERE id=$1 FOR SHARE`, id).Scan(&status, &mode); err != nil {
 		return err
 	}
-	if inactive || status == "draft" || status == "cancelled" {
+	if inactive || mode == domain.AdminDM || status == "draft" || status == "cancelled" {
 		return domain.ErrInvalidState
 	}
 	return nil

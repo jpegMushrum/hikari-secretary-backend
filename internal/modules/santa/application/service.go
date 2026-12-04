@@ -29,6 +29,7 @@ type AdminView struct {
 
 type MemberView struct {
 	Season        domain.Season       `json:"season"`
+	Participants  []string            `json:"participants"`
 	Participation *domain.Participant `json:"participation"`
 	Recipient     *Recipient          `json:"recipient"`
 	DraftWishes   string              `json:"draft_wishes"`
@@ -60,7 +61,7 @@ type MemberCommand struct {
 	RecipientID     int64   `json:"recipient_id"`
 	Action          string  `json:"action"`
 	SeasonID        int64   `json:"season_id"`
-	Wishes          string  `json:"wishes"`
+	Wishes          *string `json:"wishes"`
 	Attendance      string  `json:"attendance"`
 	Gift            string  `json:"gift"`
 	GiftDescription *string `json:"gift_description"`

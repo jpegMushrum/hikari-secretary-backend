@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -122,7 +123,7 @@ func (f *fixture) member(id int64, c application.MemberCommand) {
 }
 
 func (f *fixture) join(id int64) {
-	f.member(id, application.MemberCommand{Action: "join", Wishes: "Tea"})
+	f.member(id, application.MemberCommand{Action: "join", Wishes: new("Tea")})
 }
 
 func (f *fixture) seedLegacyPause() {
@@ -191,9 +192,25 @@ func TestDraftRevisionPrivacyAndConfirmation(t *testing.T) {
 			t.Fatalf("wrong recipient for %d: %+v %v", p.GiverID, m, err)
 		}
 	}
-	f.member(b, application.MemberCommand{Action: "wishes", Wishes: "Coffee"})
+	f.member(b, application.MemberCommand{Action: "wishes", Wishes: new("Coffee")})
 	if f.notifications("wishes", a+100) != 1 || f.notifications("wishes", 0) != 1 {
 		t.Fatal("wish change should only notify giver")
+	}
+	for range 2 {
+		f.member(b, application.MemberCommand{Action: "wishes", Wishes: new("")})
+		if f.notifications("wishes", a+100) != 2 || f.notifications("wishes", 0) != 2 {
+			t.Fatal("clearing wishes should notify only the assigned giver, once across retries")
+		}
+	}
+	for _, pair := range intended {
+		want := "Tea"
+		if pair.RecipientID == b {
+			want = ""
+		}
+		view, err := f.Member(f.ctx, pair.GiverID)
+		if err != nil || view.Recipient == nil || view.Recipient.PersonID != pair.RecipientID || view.Recipient.Wishes != want {
+			t.Fatalf("wrong recipient wishes after clearing for giver %d: %+v, %v", pair.GiverID, view.Recipient, err)
+		}
 	}
 	f.seedLegacyPause()
 	_, err = f.Member(f.ctx, a)
@@ -227,7 +244,7 @@ func TestCancellationPreservesPrivateWishesOutsideRoster(t *testing.T) {
 	for _, id := range f.ids[:3] {
 		f.join(id)
 	}
-	f.member(a, application.MemberCommand{Action: "wishes", Wishes: "Jasmine tea"})
+	f.member(a, application.MemberCommand{Action: "wishes", Wishes: new("Jasmine tea")})
 	f.admin(application.AdminCommand{Action: "shuffle"})
 	f.member(a, application.MemberCommand{Action: "cancel"})
 	for _, id := range []int64{a, stranger} {
@@ -247,7 +264,7 @@ func TestCancellationPreservesPrivateWishesOutsideRoster(t *testing.T) {
 	if !errors.Is(err, domain.ErrConflict) {
 		t.Fatalf("private draft counted as participant: %v", err)
 	}
-	f.member(a, application.MemberCommand{Action: "join", Wishes: "Books"})
+	f.member(a, application.MemberCommand{Action: "join", Wishes: new("Books")})
 	v, err := f.Member(f.ctx, a)
 	if err != nil || v.DraftWishes != "" || v.Participation == nil || v.Participation.Wishes != "Books" {
 		t.Fatalf("rejoined with stale wishes: %+v, %v", v, err)
@@ -256,6 +273,36 @@ func TestCancellationPreservesPrivateWishesOutsideRoster(t *testing.T) {
 	v, err = f.Member(f.ctx, a)
 	if err != nil || v.DraftWishes != "Books" {
 		t.Fatalf("second cancellation lost latest wishes: %+v, %v", v, err)
+	}
+}
+
+func TestMemberRosterHidesTelegramIDsUsedAsFallbackNames(t *testing.T) {
+	f := setup(t)
+	for _, id := range f.ids {
+		f.join(id)
+	}
+	a, b, c := f.ids[0], f.ids[1], f.ids[2]
+	_, err := f.db.Exec(f.ctx, `UPDATE people p SET full_name=CASE
+		WHEN p.id=$1 THEN t.telegram_user_id::text
+		WHEN p.id=$2 THEN 'Пользователь #' || t.telegram_user_id::text
+		ELSE 'Carol' END
+		FROM telegram_identities t WHERE p.id=t.person_id AND p.id IN ($1,$2,$3)`, a, b, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.db.Exec(f.ctx, `UPDATE telegram_identities SET display_name=CASE
+		WHEN person_id=$1 THEN 'Пользователь #' || telegram_user_id::text
+		WHEN person_id=$2 THEN 'Bob' ELSE telegram_user_id::text END`, a, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err := f.Member(f.ctx, f.ids[3])
+	if err != nil {
+		t.Fatalf("unexpected member roster: %v, %v", view.Participants, err)
+	}
+	slices.Sort(view.Participants)
+	if !slices.Equal(view.Participants, []string{"Bob", "Carol", "Участник", "Участник"}) {
+		t.Fatalf("unexpected public names: %v", view.Participants)
 	}
 }
 
@@ -318,6 +365,10 @@ func TestAttendanceReversibleExitAndTwoPersonRepair(t *testing.T) {
 	f.member(a, giftNote)
 	f.member(c, application.MemberCommand{Action: "gift", Gift: "ready", RecipientID: a})
 	f.member(b, application.MemberCommand{Action: "request_exit"})
+	pending, err := f.Member(f.ctx, f.ids[3])
+	if err != nil || !slices.Equal(pending.Participants, []string{"Participant 0", "Participant 1", "Participant 2"}) {
+		t.Fatalf("unregistered member cannot see current participants: %v, %v", pending.Participants, err)
+	}
 	f.member(b, application.MemberCommand{Action: "retract_exit"})
 	if f.notifications("exit", 999) != 2 || len(f.view().Pairs) != 3 {
 		t.Fatal("request/retract unexpectedly changed assignments")
@@ -345,11 +396,14 @@ func TestAttendanceReversibleExitAndTwoPersonRepair(t *testing.T) {
 				t.Fatal("unaffected gift changed")
 			}
 		}
+		if !slices.Equal(m.Participants, []string{"Participant 0", "Participant 2"}) {
+			t.Fatalf("incorrect roster after exclusion: %v", m.Participants)
+		}
 	}
 	if f.notifications("replacement", 0) != 1 || f.notifications("replacement", 100+a) != 1 {
 		t.Fatal("unrelated members were notified")
 	}
-	err = f.MemberAction(f.ctx, b, application.MemberCommand{Action: "join", SeasonID: f.id, Wishes: "again"})
+	err = f.MemberAction(f.ctx, b, application.MemberCommand{Action: "join", SeasonID: f.id, Wishes: new("again")})
 	if !errors.Is(err, domain.ErrConflict) {
 		t.Fatal("excluded member rejoined")
 	}

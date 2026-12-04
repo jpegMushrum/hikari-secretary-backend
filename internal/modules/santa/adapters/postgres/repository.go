@@ -117,7 +117,8 @@ func (s *Repository) Visit(ctx context.Context, seasonID, personID int64) error 
 
 const participantsFrom = ` FROM santa_participants sp JOIN people p ON p.id=sp.person_id
     JOIN telegram_identities t ON t.person_id=p.id `
-const participantColumns = `sp.person_id,COALESCE(NULLIF(p.full_name,''),t.display_name),sp.wishes,sp.status,sp.attendance,sp.gift,sp.gift_description`
+const participantName = `COALESCE(NULLIF(p.full_name,''),t.display_name)`
+const participantColumns = `sp.person_id,` + participantName + `,sp.wishes,sp.status,sp.attendance,sp.gift,sp.gift_description`
 
 func readParticipant(row pgx.Row) (domain.Participant, error) {
 	var p domain.Participant
@@ -157,6 +158,20 @@ func (s *Repository) Member(ctx context.Context, personID int64) (application.Me
 		if err != nil {
 			return err
 		}
+		// Both legacy imports and identity sync may store the Telegram ID in place of a name.
+		rows, err := tx.Query(ctx, `SELECT COALESCE((
+			SELECT name FROM (VALUES (1, btrim(p.full_name)), (2, btrim(t.display_name))) AS names(priority, name)
+			WHERE name NOT IN ('', t.telegram_user_id::text, 'Пользователь #' || t.telegram_user_id::text)
+			ORDER BY priority LIMIT 1
+		), 'Участник') AS public_name`+participantsFrom+`
+			WHERE sp.season_id=$1 AND sp.status<>'excluded' ORDER BY public_name, sp.person_id`, view.Season.ID)
+		if err != nil {
+			return err
+		}
+		view.Participants, err = pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return err
+		}
 		p, err := readParticipant(tx.QueryRow(ctx, "SELECT "+participantColumns+participantsFrom+" WHERE sp.season_id=$1 AND sp.person_id=$2", view.Season.ID, personID))
 		if errors.Is(err, pgx.ErrNoRows) {
 			return tx.QueryRow(ctx, `SELECT COALESCE((
@@ -171,7 +186,7 @@ func (s *Repository) Member(ctx context.Context, personID int64) (application.Me
 			return nil
 		}
 		var r application.Recipient
-		err = tx.QueryRow(ctx, "SELECT sp.person_id,COALESCE(NULLIF(p.full_name,''),t.display_name),sp.wishes,t.telegram_user_id,t.username"+participantsFrom+
+		err = tx.QueryRow(ctx, "SELECT sp.person_id,"+participantName+",sp.wishes,t.telegram_user_id,t.username"+participantsFrom+
 			" JOIN santa_pairs a ON a.season_id=sp.season_id AND a.recipient_id=sp.person_id WHERE a.season_id=$1 AND a.giver_id=$2",
 			view.Season.ID, personID).Scan(&r.PersonID, &r.Name, &r.Wishes, &r.TelegramID, &r.Username)
 		if err != nil {

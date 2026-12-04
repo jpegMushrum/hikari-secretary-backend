@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -90,7 +92,24 @@ func TestSantaRoutesProtectRolesDraftsAndAssignments(t *testing.T) {
 	}
 	adminCmd("settings", map[string]any{"budget": "500", "registration_until": time.Now().Add(24 * time.Hour), "exchange_at": time.Now().Add(72 * time.Hour), "reminder_minutes": 60})
 	adminCmd("open", nil)
+	var empty santa.MemberView
+	call("alice", "GET", member, nil, 200, &empty)
+	if empty.Participants == nil || len(empty.Participants) != 0 {
+		t.Fatal("expected an empty roster for the new season")
+	}
 	call("alice", "POST", member, map[string]any{"season_id": season.ID, "action": "join", "person_id": 84, "wishes": "forged"}, 400, nil)
+	call("alice", "POST", member, map[string]any{"season_id": season.ID, "action": "join", "wishes": strings.Repeat("Ж", 2001)}, 400, nil)
+	call("alice", "POST", member, map[string]any{"season_id": season.ID, "action": "join"}, 204, nil)
+	call("alice", "POST", member, map[string]any{"season_id": season.ID, "action": "join", "wishes": "  "}, 204, nil)
+	call("alice", "POST", member, map[string]any{"season_id": season.ID, "action": "wishes", "wishes": "Books"}, 204, nil)
+	call("alice", "POST", member, map[string]any{"season_id": season.ID, "action": "wishes"}, 400, nil)
+	call("alice", "POST", member, map[string]any{"season_id": season.ID, "action": "wishes", "wishes": ""}, 204, nil)
+	call("alice", "POST", member, map[string]any{"season_id": season.ID, "action": "cancel"}, 204, nil)
+	var canceled santa.MemberView
+	call("alice", "GET", member, nil, 200, &canceled)
+	if canceled.Participation != nil || len(canceled.Participants) != 0 || canceled.DraftWishes != "" {
+		t.Fatal("canceling with empty wishes left a registration or draft")
+	}
 	for _, who := range []string{"alice", "bob", "chen"} {
 		call(who, "POST", member, map[string]any{"season_id": season.ID, "action": "join", "wishes": who + " wish"}, 204, nil)
 	}
@@ -117,8 +136,9 @@ func TestSantaRoutesProtectRolesDraftsAndAssignments(t *testing.T) {
 	if _, ok := raw["pairs"]; ok {
 		t.Fatal("member route exposed pair list")
 	}
-	if _, ok := raw["participants"]; ok {
-		t.Fatal("member route exposed participant list")
+	var names []string
+	if err := json.Unmarshal(raw["participants"], &names); err != nil || !slices.Equal(names, []string{"Alice", "Bob", "Chen"}) {
+		t.Fatalf("member roster should contain only sorted display names: %s", raw["participants"])
 	}
 	adminCmd("confirm", nil)
 	call("admin", "GET", admin, nil, 200, &roster)

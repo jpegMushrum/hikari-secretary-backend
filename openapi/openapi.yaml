@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Hikari Secretary Backend API
-  version: 0.6.4
+  version: 0.6.5
   description: |
     Внутренний API платформы Hikari Secretary. Административные предметные
     endpoints требуют проверенные Telegram Mini App credentials и роль
@@ -204,7 +204,7 @@ paths:
         '404': {description: Сезон недоступен участнику}
   /api/v1/member/santa:
     get:
-      summary: Моё участие и назначение в открытом сезоне
+      summary: Состав обмена, моё участие и назначение в открытом сезоне
       security: [{ telegramInitData: [] }]
       responses:
         '200':
@@ -3585,10 +3585,17 @@ components:
         pairs: {type: array, items: {$ref: '#/components/schemas/SantaPair'}}
     SantaMemberView:
       type: object
-      required: [season, participation, recipient, draft_wishes]
+      required: [season, participation, recipient, draft_wishes, participants]
       properties:
         season: {$ref: '#/components/schemas/SantaSeason'}
         draft_wishes: {type: string, maxLength: 2000, description: Личные пожелания из отменённой записи этого сезона. Пустая строка при отсутствии черновика.}
+        participants:
+          type: array
+          description: >
+            Только имена записавшихся, включая запросивших выход до их исключения.
+            Список отсортирован по имени и доступен в открытом сезоне до вступления.
+            Если записей нет, возвращается пустой массив.
+          items: {type: string}
         participation:
           oneOf:
             - {$ref: '#/components/schemas/SantaParticipant'}
@@ -3627,13 +3634,19 @@ components:
       properties:
         season_id: {type: integer, format: int64, minimum: 1}
         action: {type: string, enum: [join, wishes, cancel, attendance, gift, gift_description, request_exit, retract_exit]}
-        wishes: {type: string, minLength: 1, maxLength: 2000}
+        wishes:
+          type: string
+          description: >
+            До 2000 символов Unicode после удаления пробельных символов по краям.
+            Для join поле необязательно, запись создаётся с пустыми пожеланиями
+            при отсутствии поля. Для wishes поле обязательно. Пустая строка
+            сохраняет пустые пожелания или очищает ранее сохранённые.
         attendance: {type: string, enum: ['yes', 'no'], description: Ответ о посещении доступен после подтверждения жеребьёвки.}
         gift: {type: string, enum: [ready, ordered, not_ready]}
         gift_description: {type: string, maxLength: 2000, description: Описание подготовленного подарка после подтверждения пар. Пустая строка очищает описание.}
         recipient_id: {type: integer, format: int64, minimum: 1, description: Текущий получатель для проверки актуальности данных о подарке}
       allOf:
-        - if: {properties: {action: {enum: [join, wishes]}}}
+        - if: {properties: {action: {const: wishes}}}
           then: {required: [wishes]}
         - if: {properties: {action: {const: attendance}}}
           then: {required: [attendance]}

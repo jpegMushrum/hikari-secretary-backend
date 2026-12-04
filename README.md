@@ -1,6 +1,6 @@
 # Hikari Secretary Backend
 
-![Версия 0.6.4](https://img.shields.io/badge/version-v0.6.4-6A5ACD)
+![Версия 0.6.5](https://img.shields.io/badge/version-v0.6.5-6A5ACD)
 ![Go](https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&logoColor=white)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-18-4169E1?logo=postgresql&logoColor=white)
 

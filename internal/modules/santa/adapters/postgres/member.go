@@ -36,10 +36,15 @@ func (s *Repository) MemberAction(ctx context.Context, personID int64, c applica
 			return domain.ErrNotFound
 		}
 		signup := !v.Confirmed && v.RegistrationUntil != nil && time.Now().Before(*v.RegistrationUntil)
-		c.Wishes = strings.TrimSpace(c.Wishes)
 		switch c.Action {
 		case "join", "wishes":
-			if c.Wishes == "" || utf8.RuneCountInString(c.Wishes) > 2000 {
+			var wishes string
+			if c.Wishes != nil {
+				wishes = strings.TrimSpace(*c.Wishes)
+			} else if c.Action == "wishes" {
+				return domain.ErrInvalid
+			}
+			if utf8.RuneCountInString(wishes) > 2000 {
 				return domain.ErrInvalid
 			}
 			if c.Action == "join" {
@@ -47,12 +52,12 @@ func (s *Repository) MemberAction(ctx context.Context, personID int64, c applica
 					return domain.ErrConflict
 				}
 				if found {
-					if p.Wishes == c.Wishes {
+					if p.Wishes == wishes {
 						return nil
 					}
 					return domain.ErrConflict
 				}
-				if _, err = tx.Exec(ctx, "INSERT INTO santa_participants(season_id,person_id,wishes) VALUES ($1,$2,$3)", v.ID, personID, c.Wishes); err != nil {
+				if _, err = tx.Exec(ctx, "INSERT INTO santa_participants(season_id,person_id,wishes) VALUES ($1,$2,$3)", v.ID, personID, wishes); err != nil {
 					return err
 				}
 				if _, err = tx.Exec(ctx, "DELETE FROM santa_wish_drafts WHERE season_id=$1 AND person_id=$2", v.ID, personID); err != nil {
@@ -60,10 +65,10 @@ func (s *Repository) MemberAction(ctx context.Context, personID int64, c applica
 				}
 				_, err = tx.Exec(ctx, "DELETE FROM santa_pairs WHERE season_id=$1", v.ID)
 			} else {
-				if p.Wishes == c.Wishes {
+				if p.Wishes == wishes {
 					return nil
 				}
-				if _, err = tx.Exec(ctx, "UPDATE santa_participants SET wishes=$3 WHERE season_id=$1 AND person_id=$2", v.ID, personID, c.Wishes); err != nil {
+				if _, err = tx.Exec(ctx, "UPDATE santa_participants SET wishes=$3 WHERE season_id=$1 AND person_id=$2", v.ID, personID, wishes); err != nil {
 					return err
 				}
 				if v.Confirmed {
@@ -81,8 +86,10 @@ func (s *Repository) MemberAction(ctx context.Context, personID int64, c applica
 			if _, err = tx.Exec(ctx, "DELETE FROM santa_pairs WHERE season_id=$1", v.ID); err != nil {
 				return err
 			}
-			if _, err = tx.Exec(ctx, "INSERT INTO santa_wish_drafts (season_id,person_id,wishes) VALUES ($1,$2,$3)", v.ID, personID, p.Wishes); err != nil {
-				return err
+			if p.Wishes != "" {
+				if _, err = tx.Exec(ctx, "INSERT INTO santa_wish_drafts (season_id,person_id,wishes) VALUES ($1,$2,$3)", v.ID, personID, p.Wishes); err != nil {
+					return err
+				}
 			}
 			_, err = tx.Exec(ctx, "DELETE FROM santa_participants WHERE season_id=$1 AND person_id=$2", v.ID, personID)
 		case "attendance":

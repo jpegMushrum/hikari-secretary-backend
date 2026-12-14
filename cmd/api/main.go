@@ -127,7 +127,11 @@ func main() {
 		peopleService,
 		botapi.NewRouter(pool, interactionService, publishingService, botapi.RouterOptions{AI: aiService, FirstVisitAdminUsername: cfg.FirstVisitAdminUsername}),
 		memberapi.NewSeasonalRouter(pool, santaService, mascot, memberapi.RouterOptions{
-			FirstVisitAdminUsername: cfg.FirstVisitAdminUsername, ReminderOptions: cfg.ReminderOptions, ServeEmoji: emoji.Serve}),
+			FirstVisitAdminUsername: cfg.FirstVisitAdminUsername,
+			SupportAdminUsername:    cfg.SupportAdminUsername,
+			ReminderOptions:         cfg.ReminderOptions,
+			ServeEmoji:              emoji.Serve,
+		}),
 		(&adminapi.Management{Pool: pool, Mascot: mascot, Santa: santaService, ServeEmoji: emoji.Serve, LocalBrowser: localBrowser, Publications: publishingService, AIEnabled: cfg.AI.Enabled,
 			AIAutomationConfigured: cfg.AI.Enabled && cfg.AI.PublishTime != "", AILocation: location, AIPublishTime: cfg.AI.PublishTime}).Router(adminapi.NewRouter(eventsService)),
 	)

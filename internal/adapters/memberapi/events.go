@@ -38,18 +38,25 @@ type eventItem struct {
 	Status         string    `json:"status"`
 	PersonalStatus string    `json:"personal_status"`
 }
+type eventParticipant struct {
+	DisplayName string  `json:"display_name"`
+	Username    *string `json:"username"`
+}
+
 type eventDetail struct {
 	eventItem
-	Announcement    *announcementPreview `json:"announcement"`
-	AnnouncementURL *string              `json:"announcement_url"`
-	CanRegister     bool                 `json:"can_register"`
-	CanManage       bool                 `json:"can_manage_registration"`
-	CanMark         bool                 `json:"can_mark_attendance"`
-	CanFeedback     bool                 `json:"can_leave_feedback"`
-	ProfileComplete bool                 `json:"profile_complete"`
-	ReminderOptions []int                `json:"reminder_options"`
-	Offset          *int                 `json:"reminder_offset_minutes"`
-	PreferredOffset *int                 `json:"preferred_reminder_offset_minutes"`
+	RegistrationCount *int64               `json:"registration_count"`
+	Participants      []eventParticipant   `json:"participants"`
+	Announcement      *announcementPreview `json:"announcement"`
+	AnnouncementURL   *string              `json:"announcement_url"`
+	CanRegister       bool                 `json:"can_register"`
+	CanManage         bool                 `json:"can_manage_registration"`
+	CanMark           bool                 `json:"can_mark_attendance"`
+	CanFeedback       bool                 `json:"can_leave_feedback"`
+	ProfileComplete   bool                 `json:"profile_complete"`
+	ReminderOptions   []int                `json:"reminder_options"`
+	Offset            *int                 `json:"reminder_offset_minutes"`
+	PreferredOffset   *int                 `json:"preferred_reminder_offset_minutes"`
 }
 
 func (h *Handler) events(w http.ResponseWriter, r *http.Request) {
@@ -142,8 +149,23 @@ func (h *Handler) event(w http.ResponseWriter, r *http.Request) {
  NULLIF(btrim(member.full_name),'') IS NOT NULL AND member.is_russian_citizen IS NOT NULL AND member.is_itmo_student IS NOT NULL,
  CASE WHEN er.status='registered' AND er.reminders_enabled THEN er.reminder_offset_minutes END,
  member.preferred_reminder_offset_minutes,`+feedbackEligible+`,
- e.starts_at>NOW(),ref.published,NOW() `+eventFrom+" JOIN people member ON member.id=$1 WHERE "+visibleEvent+" AND e.id=$2", personID(r), id).Scan(
-		&e.ID, &e.Title, &e.StartsAt, &e.EndsAt, &e.Status, &e.PersonalStatus, &e.Announcement, &e.AnnouncementURL, &e.ProfileComplete, &e.Offset, &e.PreferredOffset, &e.CanFeedback, &startsInFuture, &published, &now)
+ e.starts_at>NOW(),ref.published,NOW(),
+ CASE WHEN e.status='active' AND e.starts_at>NOW() THEN
+   (SELECT count(*) FROM event_registrations reg WHERE reg.event_id=e.id AND reg.status='registered')
+ END,
+ CASE WHEN e.status='active' AND e.starts_at>NOW() AND member.show_in_event_lists THEN
+   (SELECT COALESCE(jsonb_agg(jsonb_build_object(
+       'display_name',CASE WHEN tg.display_name IN (tg.telegram_user_id::text,'Пользователь #'||tg.telegram_user_id)
+                           THEN 'Участник' ELSE tg.display_name END,
+       'username',tg.username) ORDER BY lower(tg.display_name),reg.id),'[]'::jsonb)
+    FROM event_registrations reg
+    JOIN people participant ON participant.id=reg.person_id AND participant.show_in_event_lists
+    JOIN telegram_identities tg ON tg.person_id=reg.person_id
+    WHERE reg.event_id=e.id AND reg.status='registered')
+ END `+eventFrom+" JOIN people member ON member.id=$1 WHERE "+visibleEvent+" AND e.id=$2", personID(r), id).Scan(
+		&e.ID, &e.Title, &e.StartsAt, &e.EndsAt, &e.Status, &e.PersonalStatus, &e.Announcement, &e.AnnouncementURL,
+		&e.ProfileComplete, &e.Offset, &e.PreferredOffset, &e.CanFeedback, &startsInFuture, &published, &now,
+		&e.RegistrationCount, &e.Participants)
 	if err != nil {
 		dbError(w, err)
 		return

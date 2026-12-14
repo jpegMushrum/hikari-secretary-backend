@@ -1,0 +1,1 @@
+ALTER TABLE people ADD COLUMN show_in_event_lists BOOLEAN NOT NULL DEFAULT FALSE;

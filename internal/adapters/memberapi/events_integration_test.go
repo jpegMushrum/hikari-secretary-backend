@@ -14,6 +14,74 @@ import (
 	"testing"
 )
 
+func TestEventListPrivacy(t *testing.T) {
+	pool := testPool(t)
+	router := NewRouter(pool)
+	call := func(user int64, method, path, body string, status int) string {
+		t.Helper()
+		r := testRequest(router, user, user, method, "/api/v1/member"+path, body)
+		if r.Code != status {
+			t.Fatalf("%s %s: %d %s", method, path, r.Code, r.Body)
+		}
+		return r.Body.String()
+	}
+	exec := func(sql string) {
+		t.Helper()
+		if _, err := pool.Exec(context.Background(), sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO events(title,starts_at,ends_at) VALUES ('Meeting',now()+interval '1 day',now()+interval '2 days');
+		INSERT INTO event_publication_references(event_id,provider,external_publication_id,published)
+		VALUES (1,'legacy_sqlite','1',true)`)
+	const optIn = `{"show_in_event_lists":true}`
+	const optOut = `{"show_in_event_lists":false}`
+	const card = "/events/1"
+	for _, id := range []int64{11, 12} {
+		call(id, "POST", card+"/registration", `{"reminder_offset_minutes":null,"profile":{"full_name":"Private Name","is_itmo_student":true,"is_russian_citizen":true}}`, 204)
+	}
+	call(11, "PATCH", "/profile", optIn, 204)
+	exec(`UPDATE telegram_identities SET username='test_member' WHERE telegram_user_id=11`)
+	check := func(count, participants string) {
+		t.Helper()
+		var data map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(call(13, "GET", card, "", 200)), &data); err != nil {
+			t.Fatal(err)
+		}
+		if string(data["registration_count"]) != count || string(data["participants"]) != participants {
+			t.Fatalf("count %s, participants %s", data["registration_count"], data["participants"])
+		}
+	}
+	if !strings.Contains(call(13, "GET", "/profile", "", 200), `"show_in_event_lists":false`) {
+		t.Fatal("event lists must default to private")
+	}
+	check("2", "null")
+	call(13, "PATCH", "/profile", `{"feedback_enabled":false,"show_in_event_lists":null}`, 400)
+	if !strings.Contains(call(13, "GET", "/profile", "", 200), `"feedback_enabled":true`) {
+		t.Fatal("invalid visibility must reject the entire update")
+	}
+	call(13, "PATCH", "/profile", optIn, 204)
+	check("2", `[{"display_name":"Member 11","username":"test_member"}]`)
+	call(11, "PATCH", "/profile", optOut, 204)
+	check("2", "[]")
+	call(11, "PATCH", "/profile", optIn, 204)
+	call(11, "DELETE", card+"/registration", "", 204)
+	check("1", "[]")
+	call(12, "PATCH", "/profile", optIn, 204)
+	check("1", `[{"display_name":"Member 12","username":null}]`)
+	exec(`UPDATE telegram_identities SET display_name='Пользователь #12' WHERE telegram_user_id=12`)
+	check("1", `[{"display_name":"Участник","username":null}]`)
+	exec(`UPDATE telegram_identities SET display_name='12' WHERE telegram_user_id=12`)
+	check("1", `[{"display_name":"Участник","username":null}]`)
+	call(13, "PATCH", "/profile", optOut, 204)
+	check("1", "null")
+	call(13, "PATCH", "/profile", optIn, 204)
+	exec(`UPDATE events SET status='cancelled',cancelled_at=now()`)
+	check("null", "null")
+	exec(`UPDATE events SET status='active',cancelled_at=NULL,starts_at=now()`)
+	check("null", "null")
+}
+
 func TestMemberEventLifecycle(t *testing.T) {
 	pool := testPool(t)
 	ctx := context.Background()

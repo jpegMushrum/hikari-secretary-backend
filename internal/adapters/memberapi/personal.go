@@ -13,6 +13,7 @@ import (
 )
 
 type memberProfile struct {
+	ShowInEventLists bool    `json:"show_in_event_lists"`
 	FullName         *string `json:"full_name"`
 	IsRussianCitizen *bool   `json:"is_russian_citizen"`
 	IsITMOStudent    *bool   `json:"is_itmo_student"`
@@ -22,8 +23,10 @@ type memberProfile struct {
 
 func (h *Handler) profile(w http.ResponseWriter, r *http.Request) {
 	var profile memberProfile
-	err := h.pool.QueryRow(r.Context(), `SELECT full_name,is_russian_citizen,is_itmo_student,feedback_offers_enabled,preferred_reminder_offset_minutes
-		FROM people WHERE id=$1`, personID(r)).Scan(&profile.FullName, &profile.IsRussianCitizen, &profile.IsITMOStudent, &profile.FeedbackEnabled, &profile.ReminderOffset)
+	err := h.pool.QueryRow(r.Context(), `SELECT full_name,is_russian_citizen,is_itmo_student,
+		feedback_offers_enabled,preferred_reminder_offset_minutes,show_in_event_lists
+		FROM people WHERE id=$1`, personID(r)).Scan(&profile.FullName, &profile.IsRussianCitizen,
+		&profile.IsITMOStudent, &profile.FeedbackEnabled, &profile.ReminderOffset, &profile.ShowInEventLists)
 	if err != nil {
 		writeError(w, 500, "internal_error")
 		return
@@ -55,13 +58,19 @@ func (h *Handler) updateProfile(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) updatePreferences(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Enabled *bool           `json:"feedback_enabled"`
-		Offset  json.RawMessage `json:"reminder_offset_minutes"`
+		ShowInEventLists json.RawMessage `json:"show_in_event_lists"`
+		Enabled          *bool           `json:"feedback_enabled"`
+		Offset           json.RawMessage `json:"reminder_offset_minutes"`
 	}
 	if !decodeBody(w, r, &body) {
 		return
 	}
-	if body.Enabled == nil && len(body.Offset) == 0 {
+	if body.Enabled == nil && len(body.Offset) == 0 && body.ShowInEventLists == nil {
+		writeError(w, 400, "invalid_request")
+		return
+	}
+	var visible *bool
+	if body.ShowInEventLists != nil && (json.Unmarshal(body.ShowInEventLists, &visible) != nil || visible == nil) {
 		writeError(w, 400, "invalid_request")
 		return
 	}
@@ -73,7 +82,8 @@ func (h *Handler) updatePreferences(w http.ResponseWriter, r *http.Request) {
 	}
 	_, err := h.pool.Exec(r.Context(), `UPDATE people SET feedback_offers_enabled=COALESCE($2,feedback_offers_enabled),
 		preferred_reminder_offset_minutes=CASE WHEN $3 THEN $4::int ELSE preferred_reminder_offset_minutes END,
-		updated_at=NOW() WHERE id=$1`, personID(r), body.Enabled, hasOffset, offset)
+		show_in_event_lists=COALESCE($5,show_in_event_lists),
+		updated_at=NOW() WHERE id=$1`, personID(r), body.Enabled, hasOffset, offset, visible)
 	if err != nil {
 		writeError(w, 500, "internal_error")
 		return

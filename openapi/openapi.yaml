@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Hikari Secretary Backend API
-  version: 0.6.5
+  version: 0.6.6
   description: |
     Внутренний API платформы Hikari Secretary. Административные предметные
     endpoints требуют проверенные Telegram Mini App credentials и роль
@@ -320,7 +320,7 @@ paths:
               schema: { $ref: '#/components/schemas/Error' }
   /api/v1/member/profile:
     get:
-      summary: Собственный профиль и настройка предложений об отзыве
+      summary: Собственный профиль и личные настройки
       security:
         - telegramInitData: []
       responses:
@@ -375,7 +375,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
     patch:
-      summary: Изменить личные настройки отзывов или напоминаний
+      summary: Изменить личные настройки отзывов, напоминаний или видимости в списках мероприятий
       security:
         - telegramInitData: []
       requestBody:
@@ -388,6 +388,7 @@ paths:
               minProperties: 1
               properties:
                 feedback_enabled: {type: boolean}
+                show_in_event_lists: {type: boolean}
                 reminder_offset_minutes:
                   $ref: '#/components/schemas/MemberReminderPreference'
       responses:
@@ -3663,9 +3664,12 @@ components:
         last_name: {type: string}
         username: {type: string}
         is_admin: {type: boolean}
+        support_admin_username:
+          type: string
+          description: Имя пользователя Telegram для поддержки без символа @. Поле присутствует, если задан SUPPORT_ADMIN_USERNAME.
     MemberProfile:
       type: object
-      required: [full_name, is_russian_citizen, is_itmo_student, feedback_enabled, reminder_offset_minutes]
+      required: [full_name, is_russian_citizen, is_itmo_student, feedback_enabled, reminder_offset_minutes, show_in_event_lists]
       properties:
         full_name: {type: [string, 'null']}
         is_russian_citizen: {type: [boolean, 'null']}
@@ -3673,6 +3677,7 @@ components:
         feedback_enabled: {type: boolean}
         reminder_offset_minutes:
           $ref: '#/components/schemas/MemberReminderPreference'
+        show_in_event_lists: {type: boolean, default: false, description: Видимость в списках предстоящих мероприятий и доступ к таким спискам в режиме участника}
     MemberReminderPreference:
       type: [integer, 'null']
       minimum: 1
@@ -3699,7 +3704,7 @@ components:
       allOf:
         - $ref: '#/components/schemas/MemberEvent'
         - type: object
-          required: [announcement, announcement_url, can_register, can_manage_registration, can_mark_attendance, can_leave_feedback, profile_complete, reminder_options, reminder_offset_minutes, preferred_reminder_offset_minutes]
+          required: [announcement, announcement_url, can_register, can_manage_registration, can_mark_attendance, can_leave_feedback, profile_complete, reminder_options, reminder_offset_minutes, preferred_reminder_offset_minutes, registration_count, participants]
           properties:
             announcement: {oneOf: [{ $ref: '#/components/schemas/MemberAnnouncement' }, {type: 'null'}]}
             announcement_url: {type: [string, 'null'], format: uri}
@@ -3712,6 +3717,23 @@ components:
             reminder_offset_minutes: {type: [integer, 'null'], minimum: 1, description: Минуты до начала из доступных значений или null для отключения}
             preferred_reminder_offset_minutes:
               $ref: '#/components/schemas/MemberReminderPreference'
+            registration_count:
+              type: [integer, 'null']
+              minimum: 0
+              description: Число действующих регистраций предстоящей активной встречи, иначе null.
+            participants:
+              type: [array, 'null']
+              description: >-
+                Список доступен пользователю с включённой настройкой show_in_event_lists
+                для предстоящей активной встречи даже до записи. Содержит участников
+                с действующей регистрацией и включённой настройкой. Пустой доступный
+                список представлен пустым массивом, недоступный — null.
+              items:
+                type: object
+                required: [display_name, username]
+                properties:
+                  display_name: {type: string, description: Отображаемое имя из Telegram}
+                  username: {type: [string, 'null'], description: Имя пользователя Telegram при наличии}
     MemberAnnouncement:
       type: object
       required: [id, text, entities, rich_message, media]

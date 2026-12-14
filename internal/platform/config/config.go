@@ -23,6 +23,7 @@ type Config struct {
 	AI                      AIConfig
 	ReminderOptions         []int
 	FirstVisitAdminUsername string
+	SupportAdminUsername    string
 }
 
 var telegramUsername = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]{0,31}$`)
@@ -116,15 +117,17 @@ func Load() (Config, error) {
 	if len(options) == 0 {
 		return Config{}, fmt.Errorf("REMINDER_OPTIONS_MINUTES must include at least one reminder")
 	}
-	username := strings.TrimSpace(os.Getenv("FIRST_VISIT_ADMIN_USERNAME"))
-	if username != "" {
-		username = strings.TrimPrefix(username, "@")
-		if !telegramUsername.MatchString(username) {
-			return Config{}, fmt.Errorf("FIRST_VISIT_ADMIN_USERNAME must be a Telegram username")
-		}
+	firstVisit, err := optionalTelegramUsername("FIRST_VISIT_ADMIN_USERNAME")
+	if err != nil {
+		return Config{}, err
+	}
+	support, err := optionalTelegramUsername("SUPPORT_ADMIN_USERNAME")
+	if err != nil {
+		return Config{}, err
 	}
 	return Config{
-		FirstVisitAdminUsername: username,
+		FirstVisitAdminUsername: firstVisit,
+		SupportAdminUsername:    support,
 		ReminderOptions:         options,
 		Environment:             valueOrDefault("APP_ENV", "development"),
 		HTTPAddress:             valueOrDefault("HTTP_ADDRESS", ":8080"),
@@ -136,6 +139,18 @@ func Load() (Config, error) {
 		BotServiceToken:         botServiceToken,
 		AI:                      ai,
 	}, nil
+}
+
+func optionalTelegramUsername(key string) (string, error) {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return "", nil
+	}
+	username := strings.TrimPrefix(raw, "@")
+	if !telegramUsername.MatchString(username) {
+		return "", fmt.Errorf("%s must be a Telegram username", key)
+	}
+	return username, nil
 }
 
 func loadAIConfig() (AIConfig, error) {

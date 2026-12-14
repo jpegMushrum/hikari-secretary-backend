@@ -28,6 +28,7 @@ type Handler struct {
 }
 type RouterOptions struct {
 	FirstVisitAdminUsername string
+	SupportAdminUsername    string
 	ReminderOptions         []int
 	ServeEmoji              func(http.ResponseWriter, *http.Request, string)
 }
@@ -59,7 +60,14 @@ func NewSeasonalRouter(pool *pgxpool.Pool, seasonal santa.Service, mascot *masco
 	mux.HandleFunc("GET "+base+"/me", func(w http.ResponseWriter, r *http.Request) {
 		identity, _ := requestcontext.Member(r.Context())
 		i := identity.Telegram
-		writeJSON(w, 200, map[string]any{"telegram_id": i.TelegramID, "first_name": i.FirstName, "last_name": i.LastName, "username": i.Username, "is_admin": identity.IsAdmin})
+		me := map[string]any{
+			"telegram_id": i.TelegramID, "first_name": i.FirstName, "last_name": i.LastName,
+			"username": i.Username, "is_admin": identity.IsAdmin,
+		}
+		if options.SupportAdminUsername != "" {
+			me["support_admin_username"] = options.SupportAdminUsername
+		}
+		writeJSON(w, 200, me)
 	})
 	mux.HandleFunc("GET "+base+"/profile", h.profile)
 	mux.HandleFunc("PUT "+base+"/profile", h.updateProfile)

@@ -125,6 +125,29 @@ func TestFirstVisitAdminUsername(t *testing.T) {
 	}
 }
 
+func TestSupportAdminUsername(t *testing.T) {
+	setRequiredEnvironment(t)
+	t.Setenv("FIRST_VISIT_ADMIN_USERNAME", "pass_admin")
+	for _, input := range []string{"", "support_admin", " @support_admin "} {
+		t.Setenv("SUPPORT_ADMIN_USERNAME", input)
+		cfg, err := Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := "support_admin"
+		if input == "" {
+			want = ""
+		}
+		if cfg.SupportAdminUsername != want || cfg.FirstVisitAdminUsername != "pass_admin" {
+			t.Fatalf("unexpected contacts for %q", input)
+		}
+	}
+	t.Setenv("SUPPORT_ADMIN_USERNAME", "https://t.me/support_admin")
+	if _, err := Load(); err == nil {
+		t.Fatal("accepted a URL instead of a Telegram username")
+	}
+}
+
 func TestLoadConfiguresAIFromTargetFile(t *testing.T) {
 	setRequiredEnvironment(t)
 	file, err := os.CreateTemp(t.TempDir(), "targets-*.json")

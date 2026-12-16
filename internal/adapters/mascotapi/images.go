@@ -15,7 +15,6 @@ import (
 )
 
 var errMediaUnavailable = errors.New("mascot image storage unavailable")
-var errTooLarge = errors.New("mascot image exceeds upload limit")
 
 // A 16 megapixel photo can take tens of MiB to decode. Keep uploads within
 // the VPS memory budget while leaving reads and voting available.
@@ -61,7 +60,7 @@ func (h *Handler) upload(w http.ResponseWriter, r *http.Request, owner int64) {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, mascotmedia.MaxBytes))
 	var limit *http.MaxBytesError
 	if errors.As(err, &limit) {
-		respond(w, nil, errTooLarge)
+		respond(w, nil, mascotmedia.ErrTooLarge)
 		return
 	}
 	if err != nil {
@@ -70,7 +69,7 @@ func (h *Handler) upload(w http.ResponseWriter, r *http.Request, owner int64) {
 	}
 	body, mime, err := mascotmedia.Prepare(body)
 	if err != nil {
-		respond(w, nil, domain.ErrInvalid)
+		respond(w, nil, err)
 		return
 	}
 	putAttempted = true

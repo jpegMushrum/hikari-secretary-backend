@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Hikari Secretary Backend API
-  version: 0.6.6
+  version: 0.6.7
   description: |
     Внутренний API платформы Hikari Secretary. Административные предметные
     endpoints требуют проверенные Telegram Mini App credentials и роль
@@ -166,6 +166,7 @@ paths:
   /api/v1/member/mascot/images:
     post:
       summary: Загрузить изображение для своей заявки
+      description: Размер файла и результат нормализации до 8 МиБ. Разрешение до 16 000 000 пикселей, до 8192 пикселей по каждой стороне. Проверка выполняется до записи в S3.
       security: [{ telegramInitData: [] }]
       parameters:
         - {in: query, name: season_id, required: true, schema: {type: integer, minimum: 1}}
@@ -179,6 +180,8 @@ paths:
           description: Запрос выполнен
           content:
             application/json: {schema: {$ref: '#/components/schemas/MascotUpload'}}
+        '400': {description: 'invalid_request — некорректный запрос, image_dimensions_exceeded — превышен лимит разрешения, invalid_image — повреждённый или неподдерживаемый файл'}
+        '413': {description: 'image_too_large — превышен лимит 8 МиБ'}
         default: {description: 'Ошибка авторизации, доступа, данных или состояния конкурса'}
   /api/v1/member/santa/visibility:
     get:

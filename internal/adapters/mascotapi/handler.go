@@ -11,6 +11,7 @@ import (
 
 	"github.com/jpegMushrum/hikari-secretary-backend/internal/modules/mascot/application"
 	"github.com/jpegMushrum/hikari-secretary-backend/internal/modules/mascot/domain"
+	"github.com/jpegMushrum/hikari-secretary-backend/internal/platform/mascotmedia"
 	"github.com/jpegMushrum/hikari-secretary-backend/internal/platform/requestcontext"
 )
 
@@ -149,7 +150,11 @@ func respond(w http.ResponseWriter, data any, err error) {
 			status, code = 409, "invalid_state"
 		case errors.Is(err, errMediaUnavailable):
 			status, code = 503, "media_unavailable"
-		case errors.Is(err, errTooLarge):
+		case errors.Is(err, mascotmedia.ErrDimensionsExceeded):
+			status, code = 400, "image_dimensions_exceeded"
+		case errors.Is(err, mascotmedia.ErrInvalidImage):
+			status, code = 400, "invalid_image"
+		case errors.Is(err, mascotmedia.ErrTooLarge):
 			status, code = 413, "image_too_large"
 		}
 		data = map[string]string{"error": code}

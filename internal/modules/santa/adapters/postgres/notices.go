@@ -94,10 +94,10 @@ func (s *Repository) EnqueueReminders(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		attendance := map[string]string{"unknown": "ответа пока нет", "yes": "приду", "no": "не смогу прийти"}
+		attendance := map[string]string{"unknown": "ответа пока нет", "yes": "смогу", "no": "не смогу принести подарок на встречу"}
 		gift := map[string]string{"unknown": "не подготовил", "ready": "подарок готов", "ordered": "подарок заказан (в пути)", "not_ready": "нет"}
 		for _, r := range replies {
-			msg := fmt.Sprintf("Тайный Санта. Ответы на момент подготовки напоминания:\nПридёшь на обмен? — %s.\nПодарок готов? — %s.\nОткрой карточку, чтобы проверить или изменить ответы.", attendance[r.attendance], gift[r.gift])
+			msg := fmt.Sprintf("Тайный Санта. Ответы на момент подготовки напоминания:\nСможешь принести подарок на встречу? — %s.\nПодарок готов? — %s.\nОткрой карточку, чтобы проверить или изменить ответы.", attendance[r.attendance], gift[r.gift])
 			if err := personNotice(ctx, tx, v, r.personID, "reminder", msg); err != nil {
 				return err
 			}

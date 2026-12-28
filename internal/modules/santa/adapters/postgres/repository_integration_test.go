@@ -465,7 +465,7 @@ func TestReminderUsesEditedDateAndDoesNotRepeat(t *testing.T) {
 		t.Fatal("expected exactly one prompt per person")
 	}
 	var body string
-	if err := f.db.QueryRow(f.ctx, "SELECT payload->>'text' FROM outbox WHERE payload->>'kind'='reminder' AND (payload->>'telegram_user_id')::bigint=$1", 100+first).Scan(&body); err != nil || !strings.Contains(body, "не смогу прийти") || !strings.Contains(body, "заказан (в пути)") {
+	if err := f.db.QueryRow(f.ctx, "SELECT payload->>'text' FROM outbox WHERE payload->>'kind'='reminder' AND (payload->>'telegram_user_id')::bigint=$1", 100+first).Scan(&body); err != nil || !strings.Contains(body, "не смогу принести подарок на встречу") || !strings.Contains(body, "заказан (в пути)") {
 		t.Fatalf("missing saved responses: %v, %s", err, body)
 	}
 

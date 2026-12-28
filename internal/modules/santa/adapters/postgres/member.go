@@ -106,9 +106,9 @@ func (s *Repository) MemberAction(ctx context.Context, personID int64, c applica
 				return err
 			}
 			if c.Attendance == "no" {
-				err = s.notifyAdmins(ctx, tx, v, personID, "attendance", "не сможет прийти на обмен.")
+				err = s.notifyAdmins(ctx, tx, v, personID, "attendance", "не сможет принести подарок на встречу.")
 			} else if p.Attendance == "no" {
-				err = s.notifyAdmins(ctx, tx, v, personID, "attendance", "всё-таки придёт на обмен.")
+				err = s.notifyAdmins(ctx, tx, v, personID, "attendance", "всё-таки сможет принести подарок на встречу.")
 			}
 		case "gift", "gift_description":
 			if !v.Confirmed {

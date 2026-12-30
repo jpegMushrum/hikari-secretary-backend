@@ -77,6 +77,8 @@ func NewSeasonalRouter(pool *pgxpool.Pool, seasonal santa.Service, mascot *masco
 	mux.HandleFunc("GET "+base+"/profile", h.profile)
 	mux.HandleFunc("PUT "+base+"/profile", h.updateProfile)
 	mux.HandleFunc("PATCH "+base+"/profile", h.updatePreferences)
+	mux.HandleFunc("GET "+base+"/table-preferences", h.tablePreferences)
+	mux.HandleFunc("PATCH "+base+"/table-preferences/{table}", h.updateTablePreferences)
 	mux.HandleFunc("GET "+base+"/events", h.events)
 	mux.HandleFunc("GET "+base+"/events/{id}", h.event)
 	mux.HandleFunc("GET "+base+"/events/{id}/media/{position}", h.media)

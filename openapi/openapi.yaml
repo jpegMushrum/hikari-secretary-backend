@@ -396,6 +396,82 @@ paths:
               schema: { $ref: '#/components/schemas/Error' }
         '503':
           $ref: '#/components/responses/AdministratorDirectoryUnavailable'
+  /api/v1/member/table-preferences:
+    get:
+      summary: Настройки таблиц текущего аккаунта
+      security:
+        - telegramInitData: []
+        - webSession: []
+      responses:
+        '200':
+          description: Настройки по идентификатору таблицы. Пустая карта означает отсутствие записей.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [tables]
+                additionalProperties: false
+                properties:
+                  tables:
+                    type: object
+                    propertyNames: { $ref: '#/components/schemas/TablePreferenceID' }
+                    additionalProperties: { $ref: '#/components/schemas/TablePreferences' }
+        '401': { $ref: '#/components/responses/AdministratorUnauthorized' }
+        '500': { $ref: '#/components/responses/SantaError' }
+        '503': { $ref: '#/components/responses/AdministratorDirectoryUnavailable' }
+  /api/v1/member/table-preferences/{table}:
+    patch:
+      summary: Обновить настройки выбранной таблицы текущего аккаунта
+      security:
+        - telegramInitData: []
+        - {webSession: [], webCSRF: []}
+      parameters:
+        - name: table
+          in: path
+          required: true
+          schema: { $ref: '#/components/schemas/TablePreferenceID' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: object
+                  additionalProperties: false
+                  minProperties: 1
+                  properties:
+                    changes:
+                      description: Переданные поля заменяют прежние значения. Видимость обновляется отдельно по каждой переданной колонке. Пустой объект visibility сбрасывает видимость всех колонок.
+                      $ref: '#/components/schemas/TablePreferences'
+                    initial:
+                      description: Исходные настройки, которые применяются только при создании первой записи таблицы. При создании changes применяется поверх initial по обычным правилам обновления.
+                      $ref: '#/components/schemas/TablePreferences'
+                - type: object
+                  additionalProperties: false
+                  required: [reset]
+                  properties:
+                    reset:
+                      const: true
+                      description: Сохраняет пустой объект настроек, чтобы старый локальный кэш не импортировался повторно.
+      responses:
+        '200':
+          description: Итоговые настройки выбранной таблицы
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TablePreferences' }
+        '400':
+          description: Неизвестная таблица или некорректное тело запроса (`invalid_request`)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401': { $ref: '#/components/responses/AdministratorUnauthorized' }
+        '403':
+          description: Не пройдена проверка CSRF для веб-сессии (`forbidden`)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '500': { $ref: '#/components/responses/SantaError' }
+        '503': { $ref: '#/components/responses/AdministratorDirectoryUnavailable' }
   /api/v1/member/profile:
     get:
       summary: Собственный профиль и личные настройки
@@ -3604,6 +3680,53 @@ components:
         format: int64
         minimum: 1
   schemas:
+    TablePreferenceID:
+      type: string
+      enum:
+        - admin_events
+        - admin_participants
+        - admin_people
+        - admin_feedback
+        - admin_publications
+        - admin_ai
+        - admin_administrators
+        - admin_santa
+        - member_events
+        - member_participants
+    TablePreferenceColumnID:
+      type: string
+      pattern: '^[a-z][a-z0-9_]{0,63}$'
+    TablePreferences:
+      type: object
+      additionalProperties: false
+      properties:
+        column_order:
+          type: array
+          maxItems: 64
+          uniqueItems: true
+          items: { $ref: '#/components/schemas/TablePreferenceColumnID' }
+        visibility:
+          type: object
+          maxProperties: 64
+          propertyNames: { $ref: '#/components/schemas/TablePreferenceColumnID' }
+          additionalProperties: {type: boolean}
+        page_size:
+          type: integer
+          enum: [10, 20, 30]
+        sorting:
+          type: object
+          additionalProperties: false
+          required: [field, order]
+          properties:
+            field:
+              type: string
+              description: Одно из полей сортировки выбранной таблицы.
+            order:
+              type: string
+              enum: [asc, desc]
+        compact_status:
+          type: boolean
+          description: Компактный вид статуса только для таблицы admin_participants.
     PublicationRepost:
       type: object
       required: ["id","publication_id","source_delivery_id","target_key","target_name","scheduled_at","status","last_error","sent_at","attempts","url","title"]

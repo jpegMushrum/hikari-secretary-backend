@@ -59,12 +59,12 @@ func TestRunAppliesAllMigrationsToAnEmptySchema(t *testing.T) {
 	if err := conn.QueryRow(ctx, "SELECT COUNT(*) FROM schema_migrations").Scan(&count); err != nil {
 		t.Fatal(err)
 	}
-	if count != 32 {
-		t.Fatalf("applied migrations = %d, want 32", count)
+	if count != 33 {
+		t.Fatalf("applied migrations = %d, want 33", count)
 	}
 
 	for _, table := range []string{
-		"administrators", "administrator_bootstrap",
+		"administrators", "administrator_bootstrap", "table_preferences",
 		"web_sessions", "web_login_attempts",
 		"publications", "publication_media", "publication_deliveries",
 		"publication_reposts", "event_templates", "event_schedule_templates", "announcement_media_objects",

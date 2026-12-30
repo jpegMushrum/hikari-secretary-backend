@@ -39,6 +39,7 @@ import (
 	"github.com/jpegMushrum/hikari-secretary-backend/internal/platform/serviceauth"
 	"github.com/jpegMushrum/hikari-secretary-backend/internal/platform/telegramauth"
 	"github.com/jpegMushrum/hikari-secretary-backend/internal/platform/telegramemoji"
+	"github.com/jpegMushrum/hikari-secretary-backend/internal/platform/webauth"
 )
 
 func main() {
@@ -119,27 +120,50 @@ func main() {
 	if !localBrowser {
 		emoji = telegramemoji.New(cfg.TelegramBotToken)
 	}
-	var router http.Handler = httpapi.NewRouter(
-		pool,
-		telegramauth.NewValidator(cfg.TelegramBotToken, cfg.TelegramInitDataMaxAge),
-		cfg.AdminTelegramIDs,
-		serviceauth.NewValidator(cfg.BotServiceToken),
-		peopleService,
-		botapi.NewRouter(pool, interactionService, publishingService, botapi.RouterOptions{AI: aiService, FirstVisitAdminUsername: cfg.FirstVisitAdminUsername}),
-		memberapi.NewSeasonalRouter(pool, santaService, mascot, memberapi.RouterOptions{
-			FirstVisitAdminUsername: cfg.FirstVisitAdminUsername,
-			SupportAdminUsername:    cfg.SupportAdminUsername,
-			ReminderOptions:         cfg.ReminderOptions,
-			ServeEmoji:              emoji.Serve,
-		}),
-		(&adminapi.Management{Pool: pool, Mascot: mascot, Santa: santaService, ServeEmoji: emoji.Serve, LocalBrowser: localBrowser, Publications: publishingService, AIEnabled: cfg.AI.Enabled,
-			AIAutomationConfigured: cfg.AI.Enabled && cfg.AI.PublishTime != "", AILocation: location, AIPublishTime: cfg.AI.PublishTime}).Router(adminapi.NewRouter(eventsService)),
-	)
+	buildRouter := func(dev bool) http.Handler {
+		admins := cfg.AdminTelegramIDs
+		if dev {
+			admins = maps.Clone(admins)
+			admins[123456789] = struct{}{} // The isolated local gateway signs this synthetic account.
+		}
+		return httpapi.NewRouter(
+			pool,
+			telegramauth.NewValidator(cfg.TelegramBotToken, cfg.TelegramInitDataMaxAge),
+			admins,
+			serviceauth.NewValidator(cfg.BotServiceToken),
+			peopleService,
+			botapi.NewRouter(pool, interactionService, publishingService, botapi.RouterOptions{AI: aiService, FirstVisitAdminUsername: cfg.FirstVisitAdminUsername}),
+			memberapi.NewSeasonalRouter(pool, santaService, mascot, memberapi.RouterOptions{
+				FirstVisitAdminUsername: cfg.FirstVisitAdminUsername,
+				SupportAdminUsername:    cfg.SupportAdminUsername,
+				WebBotUsername:          cfg.Web.BotUsername,
+				ReminderOptions:         cfg.ReminderOptions,
+				ServeEmoji:              emoji.Serve,
+			}),
+			(&adminapi.Management{Pool: pool, Mascot: mascot, Santa: santaService, ServeEmoji: emoji.Serve, LocalBrowser: dev, Publications: publishingService, AIEnabled: cfg.AI.Enabled,
+				AIAutomationConfigured: cfg.AI.Enabled && cfg.AI.PublishTime != "", AILocation: location, AIPublishTime: cfg.AI.PublishTime}).Router(adminapi.NewRouter(eventsService)),
+		)
+	}
+	router := buildRouter(localBrowser)
 	if localBrowser {
 		mux := http.NewServeMux()
 		mux.Handle("GET /internal/dev/santa-notifications/{telegram_id}", localSantaInbox(pool, cfg.BotServiceToken))
 		mux.Handle("/", router)
 		router = mux
+	}
+	if cfg.Web.Origin != "" {
+		browser := &webauth.Handler{Origin: cfg.Web.Origin, Pool: pool, People: peopleService, Logger: logger}
+		if cfg.Web.ClientID != "" {
+			browser.Provider = webauth.NewTelegramProvider(cfg.Web.ClientID, cfg.Web.ClientSecret, cfg.Web.Origin+webauth.CallbackPath, cfg.Web.LocalTLS12, logger)
+		} else {
+			logger.Warn("Telegram browser login is not configured")
+		}
+		webAPI := router
+		if localBrowser {
+			webAPI = buildRouter(false)
+		}
+		router = browser.Route(webAPI, router)
+		go browser.Cleanup(ctx, logger)
 	}
 	server := &http.Server{
 		Addr:              cfg.HTTPAddress,

@@ -12,6 +12,7 @@ import (
 )
 
 type Config struct {
+	Web                     WebConfig
 	Environment             string
 	HTTPAddress             string
 	DatabaseURL             string
@@ -125,7 +126,12 @@ func Load() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	web, err := loadWebConfig()
+	if err != nil {
+		return Config{}, err
+	}
 	return Config{
+		Web:                     web,
 		FirstVisitAdminUsername: firstVisit,
 		SupportAdminUsername:    support,
 		ReminderOptions:         options,

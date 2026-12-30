@@ -18,6 +18,7 @@ import (
 	"github.com/jpegMushrum/hikari-secretary-backend/internal/modules/people/domain"
 	santa "github.com/jpegMushrum/hikari-secretary-backend/internal/modules/santa/application"
 	"github.com/jpegMushrum/hikari-secretary-backend/internal/platform/requestcontext"
+	"github.com/jpegMushrum/hikari-secretary-backend/internal/platform/webauth"
 )
 
 type Handler struct {
@@ -27,6 +28,7 @@ type Handler struct {
 	serveEmoji              func(http.ResponseWriter, *http.Request, string)
 }
 type RouterOptions struct {
+	WebBotUsername          string
 	FirstVisitAdminUsername string
 	SupportAdminUsername    string
 	ReminderOptions         []int
@@ -64,6 +66,9 @@ func NewSeasonalRouter(pool *pgxpool.Pool, seasonal santa.Service, mascot *masco
 			"telegram_id": i.TelegramID, "first_name": i.FirstName, "last_name": i.LastName,
 			"username": i.Username, "is_admin": identity.IsAdmin,
 		}
+		if _, web := webauth.Identity(r.Context()); web && options.WebBotUsername != "" {
+			me["bot_username"] = options.WebBotUsername
+		}
 		if options.SupportAdminUsername != "" {
 			me["support_admin_username"] = options.SupportAdminUsername
 		}
@@ -88,6 +93,12 @@ func NewSeasonalRouter(pool *pgxpool.Pool, seasonal santa.Service, mascot *masco
 		i, ok := requestcontext.Member(r.Context())
 		if !ok {
 			writeError(w, 401, "unauthorized")
+			return
+		}
+		// Browser login already synced the identity. Never write a session's
+		// snapshot over a newer Telegram profile.
+		if browser, ok := webauth.Identity(r.Context()); ok {
+			mux.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), personKey{}, browser.PersonID)))
 			return
 		}
 		name := strings.TrimSpace(i.Telegram.FirstName + " " + i.Telegram.LastName)

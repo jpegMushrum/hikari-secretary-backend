@@ -1,20 +1,92 @@
 openapi: 3.1.0
 info:
   title: Hikari Secretary Backend API
-  version: 0.6.8
+  version: 0.7.0
   description: |
-    Внутренний API платформы Hikari Secretary. Административные предметные
-    endpoints требуют проверенные Telegram Mini App credentials и роль
-    администратора. Member API использует те же Telegram credentials и
-    определяет участника по подписанной личности Telegram. Внутренние Bot API
-    endpoints требуют отдельный service token.
+    API платформы Hikari Secretary. Admin API проверяет роль администратора,
+    а Member API определяет участника по Telegram ID из проверенной
+    авторизации. На домене Mini App используется Telegram initData. На
+    веб-домене используется браузерная сессия. Для изменяющих запросов с
+    сессией нужны Origin (точный origin веб-панели) и X-Hikari-CSRF
+    (значение cookie __Host-hikari_csrf). При ошибке проверки API отвечает
+    403, при недоступности хранилища сессий — 503. Внутренний Bot API
+    использует отдельный сервисный токен.
 servers:
   - url: /
 paths:
+  /api/v1/auth/telegram:
+    get:
+      summary: Начать вход через Telegram
+      description: Доступно на веб-домене. Для каждой попытки входа используется отдельная HttpOnly-cookie на 15 минут. Подтверждение принимается в течение первых 10 минут.
+      security: []
+      parameters:
+        - name: return_to
+          in: query
+          description: Относительный путь страницы веб-панели с необязательной строкой запроса.
+          schema: { type: string, default: '/', maxLength: 2048 }
+      responses:
+        '303':
+          description: Переход на страницу подтверждения Telegram или на /login при недоступности входа.
+          headers:
+            Location:
+              schema: { type: string }
+  /api/v1/auth/telegram/callback:
+    get:
+      summary: Завершить вход через Telegram
+      description: Доступно на веб-домене. Требует cookie попытки входа из того же браузера.
+      security: []
+      parameters:
+        - name: state
+          in: query
+          required: true
+          schema: { type: string }
+        - name: code
+          in: query
+          description: Код успешной авторизации от Telegram.
+          schema: { type: string }
+        - name: error
+          in: query
+          description: Ошибка авторизации от Telegram.
+          schema: { type: string }
+      responses:
+        '303':
+          description: При успехе устанавливает cookie сессии и CSRF на 30 дней для обеих ролей и возвращает на запрошенную страницу. При сбое перенаправляет на /login.
+          headers:
+            Location:
+              schema: { type: string }
+  /api/v1/auth/logout:
+    post:
+      summary: Завершить сессию текущего браузера
+      description: Доступно на веб-домене.
+      security:
+        - { webSession: [], webCSRF: [] }
+      parameters:
+        - name: Origin
+          in: header
+          required: true
+          description: Точный origin веб-панели.
+          schema: { type: string }
+      responses:
+        '204': { description: Сессия удалена, cookie очищены }
+        '401':
+          description: Сессия отсутствует или истекла (`unauthorized`)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '403':
+          description: Origin или CSRF не прошли проверку (`forbidden`)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '503':
+          description: Хранилище сессий недоступно (`service_unavailable`)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
   /api/v1/admin/mascot:
     get:
       summary: Состояние конкурса
-      security: [{ telegramInitData: [] }]
+      security: [{ telegramInitData: [] }, {webSession: []}]
       responses:
         '200':
           description: Запрос выполнен
@@ -23,7 +95,7 @@ paths:
         default: {description: 'Ошибка авторизации, доступа, данных или состояния конкурса'}
     post:
       summary: Выполнить команду администратора
-      security: [{ telegramInitData: [] }]
+      security: [{ telegramInitData: [] }, {webSession: [], webCSRF: []}]
       requestBody:
         required: true
         content:
@@ -34,7 +106,7 @@ paths:
   /api/v1/admin/mascot/visibility:
     get:
       summary: Видимость пункта выборов
-      security: [{ telegramInitData: [] }]
+      security: [{ telegramInitData: [] }, {webSession: []}]
       responses:
         '200':
           description: Запрос выполнен
@@ -44,7 +116,7 @@ paths:
   /api/v1/admin/mascot/results/entries/{id}:
     get:
       summary: Анонимная карточка концепта из итогов завершённого или отменённого тура текущего сезона
-      security: [{ telegramInitData: [] }]
+      security: [{ telegramInitData: [] }, {webSession: []}]
       parameters:
         - {name: id, in: path, required: true, schema: {type: integer, minimum: 1}}
       responses:
@@ -56,7 +128,7 @@ paths:
   /api/v1/admin/mascot/images/{key}:
     get:
       summary: Изображение, доступное текущему профилю
-      security: [{ telegramInitData: [] }]
+      security: [{ telegramInitData: [] }, {webSession: []}]
       parameters:
         - {in: path, name: key, required: true, schema: {type: string, pattern: '^[a-f0-9]{32}$'}}
       responses:
@@ -93,7 +165,7 @@ paths:
   /api/v1/member/mascot:
     get:
       summary: Состояние конкурса
-      security: [{ telegramInitData: [] }]
+      security: [{ telegramInitData: [] }, {webSession: []}]
       responses:
         '200':
           description: Запрос выполнен
@@ -102,7 +174,7 @@ paths:
         default: {description: 'Ошибка авторизации, доступа, данных или состояния конкурса'}
     post:
       summary: Выполнить команду участника
-      security: [{ telegramInitData: [] }]
+      security: [{ telegramInitData: [] }, {webSession: [], webCSRF: []}]
       requestBody:
         required: true
         content:
@@ -113,7 +185,7 @@ paths:
   /api/v1/member/mascot/visibility:
     get:
       summary: Видимость пункта выборов
-      security: [{ telegramInitData: [] }]
+      security: [{ telegramInitData: [] }, {webSession: []}]
       responses:
         '200':
           description: Запрос выполнен
@@ -123,7 +195,7 @@ paths:
   /api/v1/member/mascot/visit:
     post:
       summary: Отметить просмотр участником текущих выборов маскота
-      security: [{ telegramInitData: [] }]
+      security: [{ telegramInitData: [] }, {webSession: [], webCSRF: []}]
       requestBody: {$ref: '#/components/requestBodies/SeasonVisit'}
       responses:
         '204': {description: Просмотр учтён, включая повторный запрос}
@@ -133,7 +205,7 @@ paths:
   /api/v1/member/mascot/results/entries/{id}:
     get:
       summary: Анонимная карточка из опубликованных результатов текущего сезона
-      security: [{ telegramInitData: [] }]
+      security: [{ telegramInitData: [] }, {webSession: []}]
       parameters:
         - {name: id, in: path, required: true, schema: {type: integer, minimum: 1}}
       responses:
@@ -145,7 +217,7 @@ paths:
   /api/v1/member/mascot/images/{key}:
     delete:
       summary: Освободить собственное изображение, ещё не прикреплённое к заявке
-      security: [{ telegramInitData: [] }]
+      security: [{ telegramInitData: [] }, {webSession: [], webCSRF: []}]
       parameters:
         - {in: path, name: key, required: true, schema: {type: string, pattern: '^[a-f0-9]{32}$'}}
       responses:
@@ -153,7 +225,7 @@ paths:
         '404': {description: Файл недоступен для удаления}
     get:
       summary: Изображение, доступное текущему профилю
-      security: [{ telegramInitData: [] }]
+      security: [{ telegramInitData: [] }, {webSession: []}]
       parameters:
         - {in: path, name: key, required: true, schema: {type: string, pattern: '^[a-f0-9]{32}$'}}
       responses:
@@ -167,7 +239,7 @@ paths:
     post:
       summary: Загрузить изображение для своей заявки
       description: Размер файла и результат нормализации до 8 МиБ. Разрешение до 16 000 000 пикселей, до 8192 пикселей по каждой стороне. Проверка выполняется до записи в S3.
-      security: [{ telegramInitData: [] }]
+      security: [{ telegramInitData: [] }, {webSession: [], webCSRF: []}]
       parameters:
         - {in: query, name: season_id, required: true, schema: {type: integer, minimum: 1}}
       requestBody:
@@ -186,7 +258,7 @@ paths:
   /api/v1/member/santa/visibility:
     get:
       summary: Видимость сезонного пункта в меню участника
-      security: [{ telegramInitData: [] }]
+      security: [{ telegramInitData: [] }, {webSession: []}]
       responses:
         '200':
           description: Запрос выполнен
@@ -198,7 +270,7 @@ paths:
   /api/v1/member/santa/visit:
     post:
       summary: Отметить просмотр участником текущего Тайного Санты
-      security: [{ telegramInitData: [] }]
+      security: [{ telegramInitData: [] }, {webSession: [], webCSRF: []}]
       requestBody: {$ref: '#/components/requestBodies/SeasonVisit'}
       responses:
         '204': {description: Просмотр учтён, включая повторный запрос}
@@ -208,7 +280,7 @@ paths:
   /api/v1/member/santa:
     get:
       summary: Состав обмена, моё участие и назначение в открытом сезоне
-      security: [{ telegramInitData: [] }]
+      security: [{ telegramInitData: [] }, {webSession: []}]
       responses:
         '200':
           description: Запрос выполнен
@@ -220,7 +292,7 @@ paths:
         '500': { $ref: '#/components/responses/SantaError' }
     post:
       summary: Изменение собственного участия в Тайном Санте
-      security: [{ telegramInitData: [] }]
+      security: [{ telegramInitData: [] }, {webSession: [], webCSRF: []}]
       requestBody:
         required: true
         content:
@@ -236,7 +308,7 @@ paths:
   /api/v1/admin/santa/visibility:
     get:
       summary: Видимость сезонного пункта в меню администратора
-      security: [{ telegramInitData: [] }]
+      security: [{ telegramInitData: [] }, {webSession: []}]
       responses:
         '200':
           description: Запрос выполнен
@@ -249,7 +321,7 @@ paths:
   /api/v1/admin/santa:
     get:
       summary: Настройки, участники и пары текущего сезона
-      security: [{ telegramInitData: [] }]
+      security: [{ telegramInitData: [] }, {webSession: []}]
       responses:
         '200':
           description: Запрос выполнен
@@ -262,7 +334,7 @@ paths:
         '500': { $ref: '#/components/responses/SantaError' }
     post:
       summary: Управление активным сезоном Тайного Санты
-      security: [{ telegramInitData: [] }]
+      security: [{ telegramInitData: [] }, {webSession: [], webCSRF: []}]
       requestBody:
         required: true
         content:
@@ -305,6 +377,7 @@ paths:
       summary: Текущий участник Telegram и признак роли администратора
       security:
         - telegramInitData: []
+        - {webSession: []}
       responses:
         '200':
           description: Запрос выполнен
@@ -312,7 +385,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/MemberIdentity' }
         '401':
-          description: Нужна действительная Telegram initData (`unauthorized`)
+          description: Нужна действительная авторизация пользователя (`unauthorized`)
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -326,6 +399,7 @@ paths:
       summary: Собственный профиль и личные настройки
       security:
         - telegramInitData: []
+        - {webSession: []}
       responses:
         '200':
           description: Запрос выполнен
@@ -333,7 +407,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/MemberProfile' }
         '401':
-          description: Нужна действительная Telegram initData (`unauthorized`)
+          description: Нужна действительная авторизация пользователя (`unauthorized`)
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -346,6 +420,7 @@ paths:
       summary: Обновить обязательные поля своего профиля
       security:
         - telegramInitData: []
+        - {webSession: [], webCSRF: []}
       requestBody:
         required: true
         content:
@@ -368,7 +443,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '401':
-          description: Нужна действительная Telegram initData (`unauthorized`)
+          description: Нужна действительная авторизация пользователя (`unauthorized`)
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -381,6 +456,7 @@ paths:
       summary: Изменить личные настройки отзывов, напоминаний или видимости в списках мероприятий
       security:
         - telegramInitData: []
+        - {webSession: [], webCSRF: []}
       requestBody:
         required: true
         content:
@@ -403,7 +479,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '401':
-          description: Нужна действительная Telegram initData (`unauthorized`)
+          description: Нужна действительная авторизация пользователя (`unauthorized`)
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -417,6 +493,7 @@ paths:
       summary: Мероприятия с личным статусом записи и посещения
       security:
         - telegramInitData: []
+        - {webSession: []}
       parameters:
         - {$ref: '#/components/parameters/Page'}
         - {$ref: '#/components/parameters/PageSize'}
@@ -436,7 +513,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '401':
-          description: Нужна действительная Telegram initData (`unauthorized`)
+          description: Нужна действительная авторизация пользователя (`unauthorized`)
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -452,6 +529,7 @@ paths:
       summary: Карточка мероприятия с анонсом и доступными действиями
       security:
         - telegramInitData: []
+        - {webSession: []}
       responses:
         '200':
           description: Запрос выполнен
@@ -464,7 +542,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '401':
-          description: Нужна действительная Telegram initData (`unauthorized`)
+          description: Нужна действительная авторизация пользователя (`unauthorized`)
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -485,6 +563,7 @@ paths:
       summary: Изображение опубликованного анонса по индексу с нуля
       security:
         - telegramInitData: []
+        - {webSession: []}
       parameters:
         - {name: position, in: path, required: true, schema: {type: integer, format: int64, minimum: 0}}
       responses:
@@ -499,7 +578,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '401':
-          description: Нужна действительная Telegram initData (`unauthorized`)
+          description: Нужна действительная авторизация пользователя (`unauthorized`)
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -518,7 +597,7 @@ paths:
     get:
       summary: Получить изображение пользовательского эмодзи опубликованного анонса
       description: Эмодзи должен входить в доступный участнику анонс мероприятия. Если изображение недоступно, клиент сохраняет исходный символ.
-      security: [{telegramInitData: []}]
+      security: [{telegramInitData: []}, {webSession: []}]
       parameters:
         - {name: id, in: path, required: true, schema: {type: integer, format: int64, minimum: 1}}
         - {name: emoji_id, in: path, required: true, schema: {type: string, pattern: '^[0-9]+$'}}
@@ -529,7 +608,7 @@ paths:
             'image/*':
               schema: {type: string, format: binary}
         '400': {description: Некорректный ID мероприятия или эмодзи}
-        '401': {description: Нужна действительная Telegram initData}
+        '401': {description: Нужна действительная авторизация пользователя}
         '404': {description: Анонс или изображение недоступны}
   /api/v1/member/events/{id}/registration:
     parameters:
@@ -539,6 +618,7 @@ paths:
       description: Выбранное напоминание применяется к этой записи. Сохранённая настройка будущих встреч сохраняет своё значение.
       security:
         - telegramInitData: []
+        - {webSession: [], webCSRF: []}
       requestBody:
         required: true
         content:
@@ -552,7 +632,7 @@ paths:
                 profile: {oneOf: [{ $ref: '#/components/schemas/MemberRegistrationProfile' }, {type: 'null'}]}
       responses:
         '200':
-          description: Первая успешная регистрация участника с is_itmo_student=false при заданном контакте. Ранее отменённые записи учитываются в истории. В одной транзакции с регистрацией backend ставит в очередь уведомление registration.first_visit для отправки ботом пользователю из проверенной initData.
+          description: Первая успешная регистрация участника с is_itmo_student=false при заданном контакте. Ранее отменённые записи учитываются в истории. В одной транзакции с регистрацией backend ставит в очередь уведомление registration.first_visit для отправки ботом пользователю из проверенной авторизации.
           content:
             application/json:
               schema:
@@ -568,7 +648,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '401':
-          description: Нужна действительная Telegram initData (`unauthorized`)
+          description: Нужна действительная авторизация пользователя (`unauthorized`)
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -592,6 +672,7 @@ paths:
       description: Напоминание текущей записи и настройка для будущих встреч обновляются атомарно.
       security:
         - telegramInitData: []
+        - {webSession: [], webCSRF: []}
       requestBody:
         required: true
         content:
@@ -611,7 +692,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '401':
-          description: Нужна действительная Telegram initData (`unauthorized`)
+          description: Нужна действительная авторизация пользователя (`unauthorized`)
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -634,6 +715,7 @@ paths:
       summary: Отменить свою запись до начала встречи
       security:
         - telegramInitData: []
+        - {webSession: [], webCSRF: []}
       responses:
         '204':
           description: Изменение сохранено
@@ -643,7 +725,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '401':
-          description: Нужна действительная Telegram initData (`unauthorized`)
+          description: Нужна действительная авторизация пользователя (`unauthorized`)
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -669,6 +751,7 @@ paths:
       summary: Однократно отметить посещение завершившейся встречи по своей записи
       security:
         - telegramInitData: []
+        - {webSession: [], webCSRF: []}
       requestBody:
         required: true
         content:
@@ -688,7 +771,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '401':
-          description: Нужна действительная Telegram initData (`unauthorized`)
+          description: Нужна действительная авторизация пользователя (`unauthorized`)
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -707,6 +790,7 @@ paths:
       summary: Постраничная история собственных отзывов
       security:
         - telegramInitData: []
+        - {webSession: []}
       parameters:
         - {$ref: '#/components/parameters/Page'}
         - {$ref: '#/components/parameters/PageSize'}
@@ -724,7 +808,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '401':
-          description: Нужна действительная Telegram initData (`unauthorized`)
+          description: Нужна действительная авторизация пользователя (`unauthorized`)
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -738,6 +822,7 @@ paths:
       description: Для отзыва о встрече нужна действующая запись участника на завершившуюся встречу. Отмена встречи исключает возможность отзыва о ней.
       security:
         - telegramInitData: []
+        - {webSession: [], webCSRF: []}
       requestBody:
         required: true
         content:
@@ -758,7 +843,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '401':
-          description: Нужна действительная Telegram initData (`unauthorized`)
+          description: Нужна действительная авторизация пользователя (`unauthorized`)
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -779,6 +864,7 @@ paths:
       summary: Удалить собственный отзыв
       security:
         - telegramInitData: []
+        - {webSession: [], webCSRF: []}
       responses:
         '204':
           description: Изменение сохранено
@@ -788,7 +874,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '401':
-          description: Нужна действительная Telegram initData (`unauthorized`)
+          description: Нужна действительная авторизация пользователя (`unauthorized`)
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -833,6 +919,7 @@ paths:
       summary: Текущий аутентифицированный администратор
       security:
         - telegramInitData: []
+        - {webSession: []}
       responses:
         '200':
           description: Подписанный пользователь Telegram присутствует в списке администраторов
@@ -841,7 +928,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Administrator'
         '401':
-          description: Telegram initData отсутствует, изменён или устарел
+          description: Нужна действительная авторизация пользователя
           content:
             application/json:
               schema:
@@ -857,6 +944,7 @@ paths:
       summary: Постраничный список людей для администрации
       security:
         - telegramInitData: []
+        - {webSession: []}
       parameters:
         - $ref: '#/components/parameters/Page'
         - $ref: '#/components/parameters/PageSize'
@@ -901,7 +989,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '401':
-          description: Telegram initData отсутствует, изменён или устарел
+          description: Нужна действительная авторизация пользователя
           content:
             application/json:
               schema:
@@ -953,6 +1041,7 @@ paths:
         исключаются фильтром периода. Сортировка, подсчёт и пагинация применяются ко всему списку.
       security:
         - telegramInitData: []
+        - {webSession: []}
       parameters:
         - $ref: '#/components/parameters/Page'
         - $ref: '#/components/parameters/PageSize'
@@ -1020,6 +1109,7 @@ paths:
         -
           "telegramInitData":
             []
+        - {webSession: [], webCSRF: []}
       "parameters":
         []
       "responses":
@@ -1101,6 +1191,7 @@ paths:
       summary: Постраничный список мероприятий
       security:
         - telegramInitData: []
+        - {webSession: []}
       parameters:
         - $ref: '#/components/parameters/Page'
         - $ref: '#/components/parameters/PageSize'
@@ -1152,7 +1243,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '401':
-          description: Невалидный Telegram initData
+          description: Нужна действительная авторизация пользователя
         '403':
           description: Нет роли администратора
   /api/v1/admin/events/{event_id}:
@@ -1160,6 +1251,7 @@ paths:
       summary: Карточка мероприятия
       security:
         - telegramInitData: []
+        - {webSession: []}
       parameters:
         - $ref: '#/components/parameters/EventID'
       responses:
@@ -1180,6 +1272,7 @@ paths:
       summary: Участники мероприятия
       security:
         - telegramInitData: []
+        - {webSession: []}
       parameters:
         - $ref: '#/components/parameters/EventID'
         - $ref: '#/components/parameters/Page'
@@ -1230,6 +1323,7 @@ paths:
       description: Уведомления зарегистрированным участникам атомарно ставятся в outbox.
       security:
         - telegramInitData: []
+        - {webSession: [], webCSRF: []}
       parameters:
         - $ref: '#/components/parameters/EventID'
       responses:
@@ -1250,6 +1344,7 @@ paths:
         -
           "telegramInitData":
             []
+        - {webSession: []}
       "parameters":
         -
           "$ref": "#/components/parameters/Page"
@@ -1401,6 +1496,7 @@ paths:
         -
           "telegramInitData":
             []
+        - {webSession: [], webCSRF: []}
       "parameters":
         -
           "name": "Idempotency-Key"
@@ -1490,6 +1586,7 @@ paths:
         -
           "telegramInitData":
             []
+        - {webSession: []}
       "parameters":
         -
           "name": "id"
@@ -1611,6 +1708,7 @@ paths:
         -
           "telegramInitData":
             []
+        - {webSession: [], webCSRF: []}
       "parameters":
         -
           "name": "id"
@@ -1702,6 +1800,7 @@ paths:
         -
           "telegramInitData":
             []
+        - {webSession: [], webCSRF: []}
       "parameters":
         -
           "name": "id"
@@ -1787,6 +1886,7 @@ paths:
         -
           "telegramInitData":
             []
+        - {webSession: [], webCSRF: []}
       "parameters":
         -
           "name": "id"
@@ -1855,6 +1955,7 @@ paths:
         -
           "telegramInitData":
             []
+        - {webSession: []}
       "parameters":
         []
       "responses":
@@ -1920,6 +2021,7 @@ paths:
         -
           "telegramInitData":
             []
+        - {webSession: []}
       "parameters":
         -
           "$ref": "#/components/parameters/Page"
@@ -2081,6 +2183,7 @@ paths:
         -
           "telegramInitData":
             []
+        - {webSession: []}
       "parameters":
         -
           "name": "id"
@@ -2174,7 +2277,7 @@ paths:
     post:
       summary: Загрузить JPEG или PNG до 10 MiB
       description: Сумма ширины и высоты до 10000 пикселей, отношение сторон до 20. При включённом S3 фото сохраняется в приватном префиксе.
-      security: [{telegramInitData: []}]
+      security: [{telegramInitData: []}, {webSession: [], webCSRF: []}]
       requestBody:
         required: true
         content:
@@ -2201,7 +2304,7 @@ paths:
   /api/v1/admin/media/{id}:
     get:
       summary: Прочитать загруженное фото
-      security: [{telegramInitData: []}]
+      security: [{telegramInitData: []}, {webSession: []}]
       parameters:
         - {in: path, name: id, required: true, schema: {type: string}}
       responses:
@@ -2218,7 +2321,7 @@ paths:
   /api/v1/admin/publications/reposts:
     get:
       summary: Очередь репостов вне черновиков
-      security: [{"telegramInitData":[]}]
+      security: [{"telegramInitData":[]}, {webSession: []}]
       responses:
         '200':
           description: Запрос выполнен
@@ -2241,7 +2344,7 @@ paths:
     post:
       summary: Запланировать репост успешно отправленного оригинала
       description: Для публикаций в режиме admin_dm возвращается 409 invalid_state.
-      security: [{"telegramInitData":[]}]
+      security: [{"telegramInitData":[]}, {webSession: [], webCSRF: []}]
       parameters:
         - {"name":"id","in":"path","required":true,"schema":{"type":"integer","format":"int64","minimum":1}}
         - {"name":"Idempotency-Key","in":"header","required":true,"schema":{"type":"string","minLength":1,"maxLength":128},"description":"Ключ администратора и публикации, до 128 байт"}
@@ -2291,7 +2394,7 @@ paths:
   /api/v1/admin/publications/{id}/reposts/{repost_id}:
     put:
       summary: Отменить или переназначить незавершённый репост
-      security: [{"telegramInitData":[]}]
+      security: [{"telegramInitData":[]}, {webSession: [], webCSRF: []}]
       parameters:
         - {"name":"id","in":"path","required":true,"schema":{"type":"integer","format":"int64","minimum":1}}
         - {"name":"repost_id","in":"path","required":true,"schema":{"type":"integer","format":"int64","minimum":1}}
@@ -2343,7 +2446,7 @@ paths:
   /api/v1/admin/event-templates:
     get:
       summary: Список личных шаблонов расписания по названию и ID
-      security: [{"telegramInitData":[]}]
+      security: [{"telegramInitData":[]}, {webSession: []}]
       responses:
         '200':
           description: Запрос выполнен
@@ -2358,7 +2461,7 @@ paths:
         '500': {description: Ошибка хранения}
     post:
       summary: Создать личный шаблон расписания
-      security: [{"telegramInitData":[]}]
+      security: [{"telegramInitData":[]}, {webSession: [], webCSRF: []}]
       requestBody:
         required: true
         content:
@@ -2410,7 +2513,7 @@ paths:
   /api/v1/admin/event-templates/{id}:
     put:
       summary: Изменить личный шаблон расписания
-      security: [{"telegramInitData":[]}]
+      security: [{"telegramInitData":[]}, {webSession: [], webCSRF: []}]
       parameters:
         - {"name":"id","in":"path","required":true,"schema":{"type":"integer","format":"int64","minimum":1}}
       requestBody:
@@ -2464,7 +2567,7 @@ paths:
   /api/v1/admin/event-templates/{id}/delete:
     post:
       summary: Удалить личный шаблон указанной ревизии
-      security: [{"telegramInitData":[]}]
+      security: [{"telegramInitData":[]}, {webSession: [], webCSRF: []}]
       parameters:
         - {"name":"id","in":"path","required":true,"schema":{"type":"integer","format":"int64","minimum":1}}
       requestBody:
@@ -2494,7 +2597,7 @@ paths:
     post:
       summary: Рассчитать время встречи по личному шаблону указанной ревизии
       description: Возвращает ближайшее строго будущее начало по Москве. Если время окончания раньше начала, окончание приходится на следующий день.
-      security: [{"telegramInitData":[]}]
+      security: [{"telegramInitData":[]}, {webSession: [], webCSRF: []}]
       parameters:
         - {"name":"id","in":"path","required":true,"schema":{"type":"integer","format":"int64","minimum":1}}
       requestBody:
@@ -2684,7 +2787,7 @@ paths:
     put:
       summary: Настроить цели и мероприятие черновика без изменения сообщения
       description: Одна транзакция. Telegram entities, rich_message, медиа и source сохраняются. Отсутствующий/null event сохраняет существующую связь, не отключает регистрацию. В режиме admin_dm получатель определяется по Telegram ID авторизованного администратора в production и по Telegram ID создателя черновика через локальный gateway.
-      security: [{telegramInitData: []}]
+      security: [{telegramInitData: []}, {webSession: [], webCSRF: []}]
       parameters:
         - name: id
           in: path
@@ -2739,7 +2842,7 @@ paths:
     get:
       summary: Прочитать фотографию публикации для предпросмотра
       description: Позиция с нуля. Изображение читается из приватного S3 либо из разрешённых локальных каталогов. Ответ private, no-store.
-      security: [{telegramInitData: []}]
+      security: [{telegramInitData: []}, {webSession: []}]
       parameters:
         - name: id
           in: path
@@ -2766,7 +2869,7 @@ paths:
     get:
       summary: Получить изображение пользовательского эмодзи для предпросмотра публикации
       description: Эмодзи должен входить в анонс указанной публикации. Если изображение недоступно, клиент сохраняет исходный символ.
-      security: [{telegramInitData: []}]
+      security: [{telegramInitData: []}, {webSession: []}]
       parameters:
         - {name: id, in: path, required: true, schema: {type: integer, format: int64, minimum: 1}}
         - {name: emoji_id, in: path, required: true, schema: {type: string, pattern: '^[0-9]+$'}}
@@ -2777,26 +2880,26 @@ paths:
             'image/*':
               schema: {type: string, format: binary}
         '400': {description: Некорректный ID публикации или эмодзи}
-        '401': {description: Нужна действительная Telegram initData}
+        '401': {description: Нужна действительная авторизация пользователя}
         '403': {description: Не администратор}
         '404': {description: Публикация или изображение недоступны}
   /api/v1/admin/ai/settings:
     get:
       summary: Настройки материалов ИИ и состояние подключения генератора
-      security: [{telegramInitData: []}]
+      security: [{telegramInitData: []}, {webSession: []}]
       responses:
         '200':
           description: Общие с ботом настройки; ключ провайдера не возвращается
           content:
             application/json:
               schema: {$ref: '#/components/schemas/AISettings'}
-        '401': {description: Невалидный или отсутствующий initData}
+        '401': {description: Нужна действительная авторизация пользователя}
         '403': {description: Не администратор}
         '500': {description: Ошибка хранения}
     put:
       summary: Сохранить настройки материалов ИИ
-      description: Доступно и без ключа провайдера. Автор изменения берётся из проверенного initData.
-      security: [{telegramInitData: []}]
+      description: Доступно и без ключа провайдера. Автор изменения берётся из проверенной авторизации.
+      security: [{telegramInitData: []}, {webSession: [], webCSRF: []}]
       requestBody:
         required: true
         content:
@@ -2809,26 +2912,26 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/AISettings'}
         '400': {description: Некорректные или неизвестные поля}
-        '401': {description: Невалидный или отсутствующий initData}
+        '401': {description: Нужна действительная авторизация пользователя}
         '403': {description: Не администратор}
         '500': {description: Ошибка хранения}
   /api/v1/admin/ai/automation:
     get:
       summary: Состояние ежедневной генерации ИИ
-      security: [{telegramInitData: []}]
+      security: [{telegramInitData: []}, {webSession: []}]
       responses:
         '200':
           description: Настройка автогенерации, доступность отмены и ID поста в очереди
           content:
             application/json:
               schema: {$ref: '#/components/schemas/AIAutomation'}
-        '401': {description: Невалидный или отсутствующий initData}
+        '401': {description: Нужна действительная авторизация пользователя}
         '403': {description: Не администратор}
         '500': {description: Ошибка хранения}
     put:
       summary: Включить или выключить ежедневную генерацию ИИ
       description: Настройка сохраняется в PostgreSQL. Выключение сохраняет сегодняшний пост.
-      security: [{telegramInitData: []}]
+      security: [{telegramInitData: []}, {webSession: [], webCSRF: []}]
       requestBody:
         required: true
         content:
@@ -2846,7 +2949,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/AIAutomation'}
         '400': {description: Некорректное тело или неизвестные поля}
-        '401': {description: Невалидный или отсутствующий initData}
+        '401': {description: Нужна действительная авторизация пользователя}
         '403': {description: Не администратор}
         '409': {description: Генератор или расписание не настроены для включения автогенерации}
         '500': {description: Ошибка хранения}
@@ -2854,14 +2957,14 @@ paths:
     post:
       summary: Отменить сегодняшний автоматический пост ИИ
       description: Запрос без тела. Можно отменить и задание, которое ещё готовит материал. Настройка ежедневной генерации сохраняется.
-      security: [{telegramInitData: []}]
+      security: [{telegramInitData: []}, {webSession: [], webCSRF: []}]
       responses:
         '200':
           description: Состояние ежедневной генерации после отмены
           content:
             application/json:
               schema: {$ref: '#/components/schemas/AIAutomation'}
-        '401': {description: Невалидный или отсутствующий initData}
+        '401': {description: Нужна действительная авторизация пользователя}
         '403': {description: Не администратор}
         '409': {description: Нет сегодняшнего задания или публикации, доступных для отмены}
         '500': {description: Ошибка хранения}
@@ -2873,7 +2976,7 @@ paths:
         и способа запуска, пока все доставки ожидают отправки или повторной
         попытки. Отменяется и текущая подготовка замены материала этого поста.
         Настройка ежедневной генерации сохраняется.
-      security: [{telegramInitData: []}]
+      security: [{telegramInitData: []}, {webSession: [], webCSRF: []}]
       requestBody:
         required: true
         content:
@@ -2891,7 +2994,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/AIAutomation'}
         '400': {description: Некорректное тело или ID публикации}
-        '401': {description: Невалидный или отсутствующий initData}
+        '401': {description: Нужна действительная авторизация пользователя}
         '403': {description: Не администратор}
         '409': {description: ID не соответствует последнему ИИ-посту в очереди или отмена недоступна}
         '500': {description: Ошибка хранения}
@@ -2907,7 +3010,7 @@ paths:
         на отправку сразу после успешной генерации, если время не задано.
         Ручная постановка доступна при выключенной автогенерации и сохраняет
         её настройку.
-      security: [{telegramInitData: []}]
+      security: [{telegramInitData: []}, {webSession: [], webCSRF: []}]
       responses:
         '202':
           description: Задание принято в очередь
@@ -2918,7 +3021,7 @@ paths:
                 required: [job_id]
                 properties:
                   job_id: {type: integer, format: int64, minimum: 1}
-        '401': {description: Невалидный или отсутствующий initData}
+        '401': {description: Нужна действительная авторизация пользователя}
         '403': {description: Не администратор}
         '409': {description: 'Выбранная публикация недоступна для замены, код invalid_state'}
         '503': {description: 'Генератор не подключён, код ai_disabled'}
@@ -2926,7 +3029,7 @@ paths:
   /api/v1/admin/ai/history:
     get:
       summary: История заданий подготовки материалов ИИ
-      security: [{telegramInitData: []}]
+      security: [{telegramInitData: []}, {webSession: []}]
       parameters:
         - {$ref: '#/components/parameters/Page'}
         - {$ref: '#/components/parameters/PageSize'}
@@ -2963,7 +3066,7 @@ paths:
                     properties:
                       status: {type: string}
         '400': {description: Некорректные параметры или повторные значения}
-        '401': {description: Невалидный или отсутствующий initData}
+        '401': {description: Нужна действительная авторизация пользователя}
         '403': {description: Не администратор}
         '500': {description: Ошибка хранения}
   /api/v1/admin/ai/history/latest:
@@ -2974,7 +3077,7 @@ paths:
         Начальные задания в очереди без попыток, ручного запроса, материала и
         публикации пропускаются. Фильтры, сортировка и страницы истории на выбор
         не влияют.
-      security: [{telegramInitData: []}]
+      security: [{telegramInitData: []}, {webSession: []}]
       responses:
         '200':
           description: Последнее задание с признаком доступности замены
@@ -2982,7 +3085,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/AIJob'}
         '204': {description: Нет заданий, подходящих под критерии выбора}
-        '401': {description: Невалидный или отсутствующий initData}
+        '401': {description: Нужна действительная авторизация пользователя}
         '403': {description: Не администратор}
         '500': {description: Ошибка хранения}
   /api/v1/admin/ai/history/latest/regenerate:
@@ -2992,7 +3095,7 @@ paths:
         Запрос без тела. Сервер заново выбирает последнее задание по правилам
         GET /api/v1/admin/ai/history/latest и проверяет доступность его замены.
         У связанной публикации сохраняются время отправки и цели.
-      security: [{telegramInitData: []}]
+      security: [{telegramInitData: []}, {webSession: [], webCSRF: []}]
       responses:
         '202':
           description: Задание принято в очередь
@@ -3004,7 +3107,7 @@ paths:
                 properties:
                   accepted: {type: boolean, const: true}
                   id: {type: integer, format: int64, minimum: 1}
-        '401': {description: Невалидный или отсутствующий initData}
+        '401': {description: Нужна действительная авторизация пользователя}
         '403': {description: Не администратор}
         '409': {description: 'Нет последнего задания или его замена недоступна, код invalid_state'}
         '503': {description: 'Генератор не подключён, код ai_disabled'}
@@ -3012,7 +3115,7 @@ paths:
   /api/v1/admin/ai/history/{id}:
     get:
       summary: Отдельное задание подготовки материала ИИ
-      security: [{telegramInitData: []}]
+      security: [{telegramInitData: []}, {webSession: []}]
       parameters:
         - name: id
           in: path
@@ -3025,7 +3128,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/AIJob'}
         '400': {description: Некорректный ID задания}
-        '401': {description: Невалидный или отсутствующий initData}
+        '401': {description: Нужна действительная авторизация пользователя}
         '403': {description: Не администратор}
         '404': {description: Задание отсутствует}
         '500': {description: Ошибка хранения}
@@ -3033,7 +3136,7 @@ paths:
     get:
       summary: Сохранённые версии материала задания ИИ
       description: Страницы включают текущую версию и отсортированы по номеру версии от новых к старым.
-      security: [{telegramInitData: []}]
+      security: [{telegramInitData: []}, {webSession: []}]
       parameters:
         - name: id
           in: path
@@ -3064,7 +3167,7 @@ paths:
                     type: object
                     additionalProperties: false
         '400': {description: 'Некорректный ID или параметры пагинации, код invalid_request'}
-        '401': {description: Невалидный или отсутствующий initData}
+        '401': {description: Нужна действительная авторизация пользователя}
         '403': {description: Не администратор}
         '404': {description: 'Задание отсутствует, код not_found'}
         '500': {description: Ошибка хранения}
@@ -3075,7 +3178,7 @@ paths:
         Запрос без тела. Для задания с ошибкой можно повторить генерацию.
         Если с заданием связана публикация ИИ, её содержимое можно заменить
         до начала доставки с сохранением времени отправки и целей.
-      security: [{telegramInitData: []}]
+      security: [{telegramInitData: []}, {webSession: [], webCSRF: []}]
       parameters:
         - name: id
           in: path
@@ -3092,7 +3195,7 @@ paths:
                 properties:
                   accepted: {type: boolean, const: true}
         '400': {description: 'Некорректный ID задания, код invalid_request'}
-        '401': {description: Невалидный или отсутствующий initData}
+        '401': {description: Нужна действительная авторизация пользователя}
         '403': {description: Не администратор}
         '404': {description: 'Задание отсутствует, код not_found'}
         '409': {description: 'Повторная генерация недоступна в текущем состоянии, код invalid_state'}
@@ -3312,7 +3415,7 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
     SantaUnauthorized:
-      description: Нужна действительная Telegram initData.
+      description: Нужна действительная авторизация пользователя.
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
@@ -3341,6 +3444,16 @@ components:
       type: http
       scheme: tma
       description: Исходная строка Telegram.WebApp.initData в заголовке Authorization.
+    webSession:
+      type: apiKey
+      in: cookie
+      name: __Host-hikari_session
+      description: Сессия веб-домена со сроком 30 дней с момента входа.
+    webCSRF:
+      type: apiKey
+      in: header
+      name: X-Hikari-CSRF
+      description: Значение cookie __Host-hikari_csrf. Для изменяющих запросов также обязателен точный Origin веб-панели.
     botServiceToken:
       type: http
       scheme: bearer
@@ -3663,10 +3776,13 @@ components:
       required: [telegram_id, first_name, last_name, username, is_admin]
       properties:
         telegram_id: {type: integer, format: int64, minimum: 1}
-        first_name: {type: string}
-        last_name: {type: string}
+        first_name: {type: string, description: Имя или полное имя при отсутствии раздельных полей.}
+        last_name: {type: string, description: Фамилия или пустая строка.}
         username: {type: string}
         is_admin: {type: boolean}
+        bot_username:
+          type: string
+          description: Имя бота без символа @. Поле присутствует для браузерной сессии, если задан WEB_BOT_USERNAME.
         support_admin_username:
           type: string
           description: Имя пользователя Telegram для поддержки без символа @. Поле присутствует, если задан SUPPORT_ADMIN_USERNAME.
@@ -3861,8 +3977,10 @@ components:
           format: int64
         first_name:
           type: string
+          description: Имя или полное имя при отсутствии раздельных полей.
         last_name:
           type: string
+          description: Фамилия или пустая строка.
         username:
           type: string
     Error:

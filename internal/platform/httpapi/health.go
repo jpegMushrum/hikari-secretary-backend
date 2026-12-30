@@ -17,6 +17,7 @@ import (
 	"github.com/jpegMushrum/hikari-secretary-backend/internal/platform/requestcontext"
 	"github.com/jpegMushrum/hikari-secretary-backend/internal/platform/serviceauth"
 	"github.com/jpegMushrum/hikari-secretary-backend/internal/platform/telegramauth"
+	"github.com/jpegMushrum/hikari-secretary-backend/internal/platform/webauth"
 )
 
 type Pinger interface {
@@ -77,6 +78,10 @@ func requireAdmin(authenticator Authenticator, adminTelegramIDs map[int64]struct
 
 func requireTelegram(authenticator Authenticator, next func(http.ResponseWriter, *http.Request, telegramauth.Identity)) http.Handler {
 	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if identity, ok := webauth.Identity(request.Context()); ok {
+			next(writer, request, identity.Telegram)
+			return
+		}
 		initData, ok := initDataFromAuthorization(request.Header.Get("Authorization"))
 		if !ok || authenticator == nil {
 			writeError(writer, http.StatusUnauthorized, "unauthorized")

@@ -59,11 +59,12 @@ func TestRunAppliesAllMigrationsToAnEmptySchema(t *testing.T) {
 	if err := conn.QueryRow(ctx, "SELECT COUNT(*) FROM schema_migrations").Scan(&count); err != nil {
 		t.Fatal(err)
 	}
-	if count != 29 {
-		t.Fatalf("applied migrations = %d, want 29", count)
+	if count != 31 {
+		t.Fatalf("applied migrations = %d, want 31", count)
 	}
 
 	for _, table := range []string{
+		"web_sessions", "web_login_attempts",
 		"publications", "publication_media", "publication_deliveries",
 		"publication_reposts", "event_templates", "event_schedule_templates", "announcement_media_objects",
 		"ai_topic_settings", "ai_topic_jobs", "ai_topic_versions",
@@ -104,6 +105,26 @@ func migrateThrough(t *testing.T, ctx context.Context, conn *pgx.Conn, directory
 	}
 	if err := Run(ctx, conn, previous); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestWebSessionNamesUpgradePreservesExistingSessions(t *testing.T) {
+	ctx, conn, directory := emptySchema(t)
+	migrateThrough(t, ctx, conn, directory, "000030")
+	if _, err := conn.Exec(ctx, `WITH person AS (INSERT INTO people DEFAULT VALUES RETURNING id),
+		identity AS (INSERT INTO telegram_identities(person_id,telegram_user_id,display_name,last_seen_at)
+			SELECT id,42,'Test Name',now() FROM person RETURNING telegram_user_id)
+		INSERT INTO web_sessions(token_hash,csrf_hash,telegram_user_id)
+			SELECT 'test-token','test-csrf',telegram_user_id FROM identity`); err != nil {
+		t.Fatal(err)
+	}
+	if err := Run(ctx, conn, directory); err != nil {
+		t.Fatal(err)
+	}
+	var retained bool
+	if err := conn.QueryRow(ctx, `SELECT first_name IS NULL AND last_name IS NULL AND expires_at>now()
+		FROM web_sessions WHERE token_hash='test-token' AND csrf_hash='test-csrf' AND telegram_user_id=42`).Scan(&retained); err != nil || !retained {
+		t.Fatal("existing session lost or renamed", err)
 	}
 }
 

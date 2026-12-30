@@ -17,6 +17,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jpegMushrum/hikari-secretary-backend/internal/adapters/memberapi"
+	"github.com/jpegMushrum/hikari-secretary-backend/internal/modules/administrators"
 	peoplepg "github.com/jpegMushrum/hikari-secretary-backend/internal/modules/people/adapters/postgres"
 	peopleapp "github.com/jpegMushrum/hikari-secretary-backend/internal/modules/people/application"
 	"github.com/jpegMushrum/hikari-secretary-backend/internal/platform/httpapi"
@@ -77,7 +78,10 @@ func database(t *testing.T) *pgxpool.Pool {
 func TestBrowserSessions(t *testing.T) {
 	pool := database(t)
 	people := peopleapp.NewService(peoplepg.NewRepository(pool))
-	admins := map[int64]struct{}{42: {}}
+	admins := administrators.New(pool, 99)
+	if err := admins.Bootstrap(t.Context(), "42"); err != nil {
+		t.Fatal(err)
+	}
 	api := httpapi.NewRouter(pool, nil, admins, nil, people, nil, memberapi.NewSeasonalRouter(pool, nil, nil, memberapi.RouterOptions{WebBotUsername: "testbot"}))
 	h := &webauth.Handler{Origin: origin, Pool: pool, Provider: &login{nonces: make(map[string]string)}, People: people}
 	router := h.Route(api, api)
@@ -214,7 +218,9 @@ func TestBrowserSessions(t *testing.T) {
 	if err := json.NewDecoder(legacy.Body).Decode(&oldProfile); err != nil || oldProfile["first_name"] != "Newer name" || oldProfile["last_name"] != "" {
 		t.Fatal("legacy session lost the original display name")
 	}
-	delete(admins, 42)
+	if err := admins.Set(t.Context(), 99, 42, false); err != nil {
+		t.Fatal(err)
+	}
 	request("GET", admin, first, "", "", 403)
 	request("GET", origin+member, first, "", "", 200)
 	request("POST", logout, first, origin, "", 403)

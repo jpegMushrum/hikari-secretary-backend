@@ -19,7 +19,8 @@ type Config struct {
 	ShutdownTimeout         time.Duration
 	TelegramBotToken        string
 	TelegramInitDataMaxAge  time.Duration
-	AdminTelegramIDs        map[int64]struct{}
+	SuperadminTelegramID    int64
+	LegacyAdminIDs          string
 	BotServiceToken         string
 	AI                      AIConfig
 	ReminderOptions         []int
@@ -77,17 +78,12 @@ func Load() (Config, error) {
 		return Config{}, fmt.Errorf("TELEGRAM_INIT_DATA_MAX_AGE must be a positive duration")
 	}
 
-	adminTelegramIDsRaw := strings.TrimSpace(os.Getenv("ADMIN_TELEGRAM_IDS"))
-	if adminTelegramIDsRaw == "" {
-		// ADMIN_IDS was used by the Telegram bot before the backend was split
-		// into a separate service. Keep it as a compatibility alias so an
-		// existing deployment can migrate without an avoidable startup outage.
-		adminTelegramIDsRaw = os.Getenv("ADMIN_IDS")
+	superID, err := strconv.ParseInt(strings.TrimSpace(os.Getenv("SUPERADMIN_TELEGRAM_ID")), 10, 64)
+	if err != nil || superID <= 0 || superID >= 1<<52 {
+		return Config{}, fmt.Errorf("SUPERADMIN_TELEGRAM_ID must be one positive Telegram user ID")
 	}
-	adminTelegramIDs, err := parseTelegramIDs(adminTelegramIDsRaw)
-	if err != nil {
-		return Config{}, err
-	}
+	// Only the first successful bootstrap needs the legacy list.
+	adminTelegramIDs := valueOrDefault("ADMIN_TELEGRAM_IDS", valueOrDefault("ADMIN_IDS", os.Getenv("LEGACY_BOT_ADMIN_IDS")))
 
 	botServiceToken := strings.TrimSpace(os.Getenv("BOT_SERVICE_TOKEN"))
 	if botServiceToken == "" {
@@ -141,7 +137,8 @@ func Load() (Config, error) {
 		ShutdownTimeout:         shutdownTimeout,
 		TelegramBotToken:        telegramBotToken,
 		TelegramInitDataMaxAge:  initDataMaxAge,
-		AdminTelegramIDs:        adminTelegramIDs,
+		SuperadminTelegramID:    superID,
+		LegacyAdminIDs:          adminTelegramIDs,
 		BotServiceToken:         botServiceToken,
 		AI:                      ai,
 	}, nil
@@ -233,28 +230,6 @@ func loadAIConfig() (AIConfig, error) {
 		return AIConfig{}, fmt.Errorf("AI topic target %q not found", targetKey)
 	}
 	return AIConfig{true, key, valueOrDefault("DEEPSEEK_MODEL", "deepseek-flash"), valueOrDefault("DEEPSEEK_BASE_URL", "https://api.deepseek.com"), publish, valueOrDefault("TIMEZONE", "Europe/Moscow"), timeout, questions, vocabulary, grammar, attempts, target}, nil
-}
-
-func parseTelegramIDs(raw string) (map[int64]struct{}, error) {
-	ids := make(map[int64]struct{})
-	for _, value := range strings.Split(raw, ",") {
-		value = strings.TrimSpace(value)
-		if value == "" {
-			continue
-		}
-
-		id, err := strconv.ParseInt(value, 10, 64)
-		if err != nil || id <= 0 {
-			return nil, fmt.Errorf("ADMIN_TELEGRAM_IDS must contain positive numeric Telegram IDs")
-		}
-		ids[id] = struct{}{}
-	}
-
-	if len(ids) == 0 {
-		return nil, fmt.Errorf("ADMIN_TELEGRAM_IDS must contain at least one Telegram ID")
-	}
-
-	return ids, nil
 }
 
 func valueOrDefault(name, fallback string) string {

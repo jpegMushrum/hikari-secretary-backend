@@ -24,6 +24,16 @@ import (
 	"github.com/jpegMushrum/hikari-secretary-backend/internal/platform/telegramauth"
 )
 
+type testDirectory struct {
+	AdminDirectory
+	owner int64
+}
+
+func (d testDirectory) IsAdmin(_ context.Context, id int64) (bool, error) {
+	return d.IsSuperadmin(id), nil
+}
+func (d testDirectory) IsSuperadmin(id int64) bool { return id == d.owner }
+
 type fakePinger struct {
 	err error
 }
@@ -95,7 +105,7 @@ func TestReadyzRequiresDatabase(t *testing.T) {
 func TestAdminEndpointRequiresTelegramAuthorization(t *testing.T) {
 	now := time.Now()
 	validator := telegramauth.NewValidator("test-bot-token", time.Hour)
-	router := NewRouter(nil, validator, map[int64]struct{}{123: {}}, nil, nil, nil, nil)
+	router := NewRouter(nil, validator, testDirectory{owner: 123}, nil, nil, nil, nil)
 
 	tests := []struct {
 		name          string
@@ -138,7 +148,7 @@ func TestMemberAccessUsesSignedIdentityAndDoesNotGrantAdmin(t *testing.T) {
 		}
 		w.WriteHeader(204)
 	})
-	router := NewRouter(nil, telegramauth.NewValidator(token, time.Hour), map[int64]struct{}{42: {}}, nil, nil, nil, member)
+	router := NewRouter(nil, telegramauth.NewValidator(token, time.Hour), testDirectory{owner: 42}, nil, nil, nil, member)
 	for _, tc := range []struct {
 		path, auth string
 		want       int
@@ -168,7 +178,7 @@ func TestMountedAdminAPIUsesTelegramAuthorization(t *testing.T) {
 	now := time.Now()
 	validator := telegramauth.NewValidator("test-bot-token", time.Hour)
 	adminAPI := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
-	router := NewRouter(nil, validator, map[int64]struct{}{123: {}}, nil, nil, nil, nil, adminAPI)
+	router := NewRouter(nil, validator, testDirectory{owner: 123}, nil, nil, nil, nil, adminAPI)
 
 	unauthorized := httptest.NewRecorder()
 	router.ServeHTTP(unauthorized, httptest.NewRequest(http.MethodGet, "/api/v1/admin/events", nil))
@@ -192,7 +202,7 @@ func TestListPeopleRequiresAdministratorAndParsesQuery(t *testing.T) {
 		Items:      []application.PersonListItem{{ID: 17, DisplayName: "Hikari", TelegramUserID: 123, Visits: 4}},
 		TotalItems: 1,
 	}}
-	router := NewRouter(nil, validator, map[int64]struct{}{123: {}}, nil, service, nil, nil)
+	router := NewRouter(nil, validator, testDirectory{owner: 123}, nil, service, nil, nil)
 
 	t.Run("missing authorization", func(t *testing.T) {
 		response := httptest.NewRecorder()

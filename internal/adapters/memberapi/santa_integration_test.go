@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/jpegMushrum/hikari-secretary-backend/internal/adapters/adminapi"
+	"github.com/jpegMushrum/hikari-secretary-backend/internal/modules/administrators"
 	santapg "github.com/jpegMushrum/hikari-secretary-backend/internal/modules/santa/adapters/postgres"
 	santa "github.com/jpegMushrum/hikari-secretary-backend/internal/modules/santa/application"
 	"github.com/jpegMushrum/hikari-secretary-backend/internal/platform/httpapi"
@@ -32,14 +33,14 @@ func (identities santaTestIdentities) Validate(token string) (telegramauth.Ident
 
 func TestSantaRoutesProtectRolesDraftsAndAssignments(t *testing.T) {
 	pool := testPool(t)
-	service := santapg.NewRepository(pool, []int64{41})
+	service := santapg.NewRepository(pool, 41)
 	auth := santaTestIdentities{
 		"admin": {TelegramID: 41, FirstName: "Admin"},
 		"alice": {TelegramID: 42, FirstName: "Alice", Username: "alice_club"},
 		"bob":   {TelegramID: 43, FirstName: "Bob"},
 		"chen":  {TelegramID: 44, FirstName: "Chen"},
 	}
-	handler := httpapi.NewRouter(pool, auth, map[int64]struct{}{41: {}}, nil, nil, nil,
+	handler := httpapi.NewRouter(pool, auth, administrators.New(pool, 41), nil, nil, nil,
 		NewRouterWithSanta(pool, service), (&adminapi.Management{Pool: pool, Santa: service}).Router(http.NotFoundHandler()))
 
 	const admin = "/api/v1/admin/santa"
@@ -215,7 +216,7 @@ func TestSantaRoutesProtectRolesDraftsAndAssignments(t *testing.T) {
 	reset := map[string]any{"season_id": season.ID, "revision": resumed.Season.Revision}
 	call("admin", "POST", admin, map[string]any{"action": "close", "season_id": season.ID, "revision": resumed.Season.Revision}, 400, nil)
 	call("admin", "POST", admin+"/reset", reset, 404, nil)
-	handler = httpapi.NewRouter(pool, auth, map[int64]struct{}{41: {}}, nil, nil, nil,
+	handler = httpapi.NewRouter(pool, auth, administrators.New(pool, 41), nil, nil, nil,
 		NewRouterWithSanta(pool, service), (&adminapi.Management{Pool: pool, Santa: service, LocalBrowser: true}).Router(http.NotFoundHandler()))
 	call("", "POST", admin+"/reset", reset, 401, nil)
 	call("alice", "POST", admin+"/reset", reset, 403, nil)

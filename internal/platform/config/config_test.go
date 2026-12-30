@@ -11,6 +11,7 @@ func TestLoadUsesDefaults(t *testing.T) {
 	t.Setenv("SHUTDOWN_TIMEOUT", "")
 	t.Setenv("TELEGRAM_BOT_TOKEN", "test-token")
 	t.Setenv("TELEGRAM_INIT_DATA_MAX_AGE", "")
+	t.Setenv("SUPERADMIN_TELEGRAM_ID", "321")
 	t.Setenv("ADMIN_TELEGRAM_IDS", "123, 456")
 	t.Setenv("BOT_SERVICE_TOKEN", "test-service-token")
 
@@ -31,8 +32,8 @@ func TestLoadUsesDefaults(t *testing.T) {
 	if cfg.TelegramInitDataMaxAge.String() != "1h0m0s" {
 		t.Errorf("TelegramInitDataMaxAge = %s, want 1h", cfg.TelegramInitDataMaxAge)
 	}
-	if _, ok := cfg.AdminTelegramIDs[123]; !ok {
-		t.Error("AdminTelegramIDs does not contain 123")
+	if cfg.LegacyAdminIDs != "123, 456" {
+		t.Error("LegacyAdminIDs does not contain 123")
 	}
 }
 
@@ -60,14 +61,6 @@ func TestLoadRejectsInvalidValues(t *testing.T) {
 		}
 	})
 
-	t.Run("invalid admin Telegram ID", func(t *testing.T) {
-		setRequiredEnvironment(t)
-		t.Setenv("ADMIN_TELEGRAM_IDS", "admin")
-		if _, err := Load(); err == nil {
-			t.Fatal("Load() error = nil, want an error")
-		}
-	})
-
 	t.Run("missing bot service token", func(t *testing.T) {
 		setRequiredEnvironment(t)
 		t.Setenv("BOT_SERVICE_TOKEN", "")
@@ -77,17 +70,40 @@ func TestLoadRejectsInvalidValues(t *testing.T) {
 	})
 }
 
+func TestSingleOwnerAndOptionalLegacyList(t *testing.T) {
+	setRequiredEnvironment(t)
+	t.Setenv("ADMIN_IDS", "")
+	t.Setenv("LEGACY_BOT_ADMIN_IDS", "")
+	t.Setenv("ADMIN_TELEGRAM_IDS", "")
+	cfg, err := Load()
+	if err != nil || cfg.SuperadminTelegramID != 321 || len(cfg.LegacyAdminIDs) != 0 {
+		t.Fatalf("explicit owner without legacy list: %v", err)
+	}
+	t.Setenv("ADMIN_IDS", "1,2")
+	for _, invalid := range []string{"", "0", "-1", "abc", "123,456", "9007199254740993"} {
+		t.Setenv("SUPERADMIN_TELEGRAM_ID", invalid)
+		if _, err := Load(); err == nil {
+			t.Errorf("accepted invalid owner %q", invalid)
+		}
+	}
+}
+
 func TestLoadAcceptsLegacyAdminIDsAlias(t *testing.T) {
 	setRequiredEnvironment(t)
 	t.Setenv("ADMIN_TELEGRAM_IDS", "")
 	t.Setenv("ADMIN_IDS", "789")
+	t.Setenv("LEGACY_BOT_ADMIN_IDS", "654")
 
 	cfg, err := Load()
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
 	}
-	if _, ok := cfg.AdminTelegramIDs[789]; !ok {
-		t.Error("AdminTelegramIDs does not contain legacy ADMIN_IDS value")
+	if cfg.LegacyAdminIDs != "789" {
+		t.Error("LegacyAdminIDs does not contain legacy ADMIN_IDS value")
+	}
+	t.Setenv("ADMIN_IDS", "")
+	if cfg, err = Load(); err != nil || cfg.LegacyAdminIDs != "654" {
+		t.Errorf("missing bot fallback: %v", err)
 	}
 }
 
@@ -177,6 +193,7 @@ func setRequiredEnvironment(t *testing.T) {
 	t.Helper()
 	t.Setenv("DATABASE_URL", "postgres://user:password@localhost:5432/hikari")
 	t.Setenv("TELEGRAM_BOT_TOKEN", "test-token")
+	t.Setenv("SUPERADMIN_TELEGRAM_ID", "321")
 	t.Setenv("ADMIN_TELEGRAM_IDS", "123")
 	t.Setenv("BOT_SERVICE_TOKEN", "test-service-token")
 }

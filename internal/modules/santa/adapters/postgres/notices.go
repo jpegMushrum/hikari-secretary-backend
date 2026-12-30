@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jpegMushrum/hikari-secretary-backend/internal/modules/administrators"
 	"github.com/jpegMushrum/hikari-secretary-backend/internal/modules/santa/domain"
 )
 
@@ -22,6 +23,14 @@ const NoticeDispatchableSQL = `outbox.topic <> 'santa.notice' OR
           AND p.status<>'excluded' AND t.telegram_user_id=(outbox.payload->>'telegram_user_id')::bigint
           AND now()>=s.exchange_at-make_interval(mins=>s.reminder_minutes) AND now()<s.exchange_at
     ))`
+
+// Both the bot and the local inbox pass the configured owner as $2. A queued
+// administrator notification can outlive the recipient's access.
+const RecipientAllowedSQL = `(outbox.payload->>'path' IS DISTINCT FROM '/admin/santa'
+    OR (outbox.payload->>'telegram_user_id')::bigint = $2::bigint
+    OR EXISTS (SELECT 1 FROM administrators a
+               WHERE a.telegram_user_id = (outbox.payload->>'telegram_user_id')::bigint
+               AND a.granted_at <= outbox.created_at))`
 
 func notice(ctx context.Context, tx pgx.Tx, v domain.Season, tgID int64, kind, msg, path, profileURL string) error {
 	fields := map[string]any{"telegram_user_id": tgID, "text": msg, "path": path, "kind": kind}
@@ -55,7 +64,11 @@ func (s *Repository) notifyAdmins(ctx context.Context, tx pgx.Tx, v domain.Seaso
 	if err != nil {
 		return err
 	}
-	for _, admin := range s.admins {
+	ids, err := administrators.IDsIn(ctx, tx, s.superID)
+	if err != nil {
+		return err
+	}
+	for _, admin := range ids {
 		if err := notice(ctx, tx, v, admin, kind, "Тайный Санта. "+name+": "+action, "/admin/santa", profileURL); err != nil {
 			return err
 		}

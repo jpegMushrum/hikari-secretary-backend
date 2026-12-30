@@ -36,7 +36,7 @@ func runSantaReminderScheduler(ctx context.Context, service reminderScheduler, l
 }
 
 // Only mounted for the local gateway with its synthetic Telegram token.
-func localSantaInbox(pool *pgxpool.Pool, token string) http.HandlerFunc {
+func localSantaInbox(pool *pgxpool.Pool, token string, superID int64) http.HandlerFunc {
 	auth := serviceauth.NewValidator(token)
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !auth.ValidateAuthorization(r.Header.Get("Authorization")) {
@@ -51,7 +51,7 @@ func localSantaInbox(pool *pgxpool.Pool, token string) http.HandlerFunc {
 		rows, err := pool.Query(r.Context(), `SELECT id, payload->>'text', payload->>'path', payload->>'profile_url' FROM outbox
             WHERE topic='santa.notice' AND payload->>'telegram_user_id'=$1 AND available_at<=NOW()
             AND aggregate_id IN (SELECT id FROM santa_seasons WHERE status<>'closed')
-            AND (`+santapg.NoticeDispatchableSQL+`) ORDER BY id DESC LIMIT 30`, user)
+            AND (`+santapg.NoticeDispatchableSQL+`) AND `+santapg.RecipientAllowedSQL+` ORDER BY id DESC LIMIT 30`, user, superID)
 		if err != nil {
 			http.Error(w, "inbox unavailable", http.StatusInternalServerError)
 			return

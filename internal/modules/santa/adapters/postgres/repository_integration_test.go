@@ -64,7 +64,7 @@ func setup(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(db.Close)
-	f := &fixture{t: t, ctx: ctx, Repository: NewRepository(db, []int64{999})}
+	f := &fixture{t: t, ctx: ctx, Repository: NewRepository(db, 999)}
 	for i := 0; i < 4; i++ {
 		var id int64
 		err = db.QueryRow(ctx, "INSERT INTO people DEFAULT VALUES RETURNING id").Scan(&id)
@@ -304,6 +304,39 @@ func TestMemberRosterHidesTelegramIDsUsedAsFallbackNames(t *testing.T) {
 	if !slices.Equal(view.Participants, []string{"Bob", "Carol", "Участник", "Участник"}) {
 		t.Fatalf("unexpected public names: %v", view.Participants)
 	}
+}
+
+func TestAdminRecipientsFollowCurrentAccess(t *testing.T) {
+	f := setup(t)
+	for _, id := range f.ids[:3] {
+		f.join(id)
+	}
+	f.admin(application.AdminCommand{Action: "shuffle"})
+	f.admin(application.AdminCommand{Action: "confirm"})
+	if _, err := f.db.Exec(f.ctx, "INSERT INTO administrators(telegram_user_id) VALUES (888)"); err != nil {
+		t.Fatal(err)
+	}
+	f.member(f.ids[0], application.MemberCommand{Action: "request_exit"})
+	count := func(want int) {
+		t.Helper()
+		var n int
+		err := f.db.QueryRow(f.ctx, `SELECT count(*) FROM outbox WHERE aggregate_id=$1 AND payload->>'path'='/admin/santa' AND `+RecipientAllowedSQL, f.id, int64(999)).Scan(&n)
+		if err != nil || n != want {
+			t.Fatalf("eligible admin notices %d, want %d: %v", n, want, err)
+		}
+	}
+	count(2)
+	if _, err := f.db.Exec(f.ctx, "DELETE FROM administrators WHERE telegram_user_id=888"); err != nil {
+		t.Fatal(err)
+	}
+	count(1)
+	f.member(f.ids[1], application.MemberCommand{Action: "request_exit"})
+	count(2)
+	// Reassigning the role must not revive notices from a previous grant.
+	if _, err := f.db.Exec(f.ctx, "INSERT INTO administrators(telegram_user_id) VALUES (888)"); err != nil {
+		t.Fatal(err)
+	}
+	count(2)
 }
 
 func TestAdminNoticeLinksToParticipantProfile(t *testing.T) {

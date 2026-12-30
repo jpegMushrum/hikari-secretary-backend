@@ -42,10 +42,12 @@ type Handler struct {
 	publications            *publishing.Service
 	ai                      *learningapp.Service
 	previewSanta            bool
+	superID                 int64
 	firstVisitAdminUsername string
 }
 
 type RouterOptions struct {
+	SuperadminTelegramID    int64
 	AI                      *learningapp.Service
 	FirstVisitAdminUsername string
 }
@@ -56,7 +58,7 @@ func NewRouter(pool *pgxpool.Pool, flows *interactions.Service, publications *pu
 		cfg = options[0]
 	}
 	h := &Handler{pool: pool, flows: flows, publications: publications, ai: cfg.AI, firstVisitAdminUsername: cfg.FirstVisitAdminUsername,
-		previewSanta: os.Getenv("APP_ENV") == "development" && os.Getenv("TELEGRAM_BOT_TOKEN") == "local-miniapp-only-not-a-telegram-token"}
+		superID: cfg.SuperadminTelegramID, previewSanta: os.Getenv("APP_ENV") == "development" && os.Getenv("TELEGRAM_BOT_TOKEN") == "local-miniapp-only-not-a-telegram-token"}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /media", func(w http.ResponseWriter, r *http.Request) { publicationmedia.Upload(w, r, h.pool, true) })
 	mux.HandleFunc("GET /media/{id}", func(w http.ResponseWriter, r *http.Request) {
@@ -137,7 +139,7 @@ func (h *Handler) claimOutboxNotification(w http.ResponseWriter, r *http.Request
 	err = tx.QueryRow(r.Context(), `SELECT id,topic,payload,attempts FROM outbox
         WHERE (topic IN ('event.cancelled','registration.first_visit') OR (topic='santa.notice' AND NOT $1::boolean))
         AND status IN ('pending','failed') AND available_at<=NOW() AND (`+santapg.NoticeDispatchableSQL+`)
-        ORDER BY available_at,id FOR UPDATE SKIP LOCKED LIMIT 1`, h.previewSanta).Scan(&id, &topic, &raw, &attempts)
+        AND `+santapg.RecipientAllowedSQL+` ORDER BY available_at,id FOR UPDATE SKIP LOCKED LIMIT 1`, h.previewSanta, h.superID).Scan(&id, &topic, &raw, &attempts)
 	if errors.Is(err, pgx.ErrNoRows) {
 		_ = tx.Commit(r.Context())
 		w.WriteHeader(http.StatusNoContent)

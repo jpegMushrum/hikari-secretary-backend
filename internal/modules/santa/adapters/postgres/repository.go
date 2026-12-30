@@ -12,12 +12,12 @@ import (
 )
 
 type Repository struct {
-	db     *pgxpool.Pool
-	admins []int64
+	db      *pgxpool.Pool
+	superID int64
 }
 
-func NewRepository(db *pgxpool.Pool, admins []int64) *Repository {
-	return &Repository{db: db, admins: admins}
+func NewRepository(db *pgxpool.Pool, superID int64) *Repository {
+	return &Repository{db: db, superID: superID}
 }
 
 const seasonColumns = "id,status,budget,exchange_at,registration_until,reminder_minutes,revision,COALESCE(confirmed_revision,0)"

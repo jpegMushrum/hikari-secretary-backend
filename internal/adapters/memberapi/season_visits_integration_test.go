@@ -13,6 +13,7 @@ import (
 
 	"github.com/jpegMushrum/hikari-secretary-backend/internal/adapters/adminapi"
 	"github.com/jpegMushrum/hikari-secretary-backend/internal/adapters/mascotapi"
+	"github.com/jpegMushrum/hikari-secretary-backend/internal/modules/administrators"
 	mascotpg "github.com/jpegMushrum/hikari-secretary-backend/internal/modules/mascot/adapters/postgres"
 	santapg "github.com/jpegMushrum/hikari-secretary-backend/internal/modules/santa/adapters/postgres"
 	"github.com/jpegMushrum/hikari-secretary-backend/internal/platform/httpapi"
@@ -21,10 +22,10 @@ import (
 func TestSeasonVisitsFollowPersonAndAccessibleSeason(t *testing.T) {
 	ctx := context.Background()
 	db := testPool(t)
-	santa := santapg.NewRepository(db, []int64{41})
+	santa := santapg.NewRepository(db, 41)
 	mascot := &mascotapi.Handler{Repo: mascotpg.NewRepository(db)}
 	auth := santaTestIdentities{"admin": {TelegramID: 41}, "alice": {TelegramID: 42}, "bob": {TelegramID: 43}}
-	handler := httpapi.NewRouter(db, auth, map[int64]struct{}{41: {}}, nil, nil, nil,
+	handler := httpapi.NewRouter(db, auth, administrators.New(db, 41), nil, nil, nil,
 		NewSeasonalRouter(db, santa, mascot, RouterOptions{}), (&adminapi.Management{Pool: db, Santa: santa, Mascot: mascot}).Router(http.NotFoundHandler()))
 
 	call := func(token, method, path, body string, status int) *httptest.ResponseRecorder {

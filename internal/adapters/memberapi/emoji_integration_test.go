@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/jpegMushrum/hikari-secretary-backend/internal/adapters/adminapi"
+	"github.com/jpegMushrum/hikari-secretary-backend/internal/modules/administrators"
 	"github.com/jpegMushrum/hikari-secretary-backend/internal/platform/httpapi"
 )
 
@@ -28,7 +29,7 @@ func TestAnnouncementEmojiAccess(t *testing.T) {
 	}
 	serve := func(w http.ResponseWriter, _ *http.Request, id string) { _, _ = w.Write([]byte(id)) }
 	auth := santaTestIdentities{"admin": {TelegramID: 41}, "member": {TelegramID: 42}}
-	handler := httpapi.NewRouter(pool, auth, map[int64]struct{}{41: {}}, nil, nil, nil,
+	handler := httpapi.NewRouter(pool, auth, administrators.New(pool, 41), nil, nil, nil,
 		NewSeasonalRouter(pool, nil, nil, RouterOptions{ServeEmoji: serve}), (&adminapi.Management{Pool: pool, ServeEmoji: serve}).Router(http.NotFoundHandler()))
 	const member = "/api/v1/member/events/"
 	const admin = "/api/v1/admin/publications/"

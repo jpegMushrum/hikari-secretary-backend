@@ -64,7 +64,7 @@ func NewSeasonalRouter(pool *pgxpool.Pool, seasonal santa.Service, mascot *masco
 		i := identity.Telegram
 		me := map[string]any{
 			"telegram_id": i.TelegramID, "first_name": i.FirstName, "last_name": i.LastName,
-			"username": i.Username, "is_admin": identity.IsAdmin,
+			"username": i.Username, "is_admin": identity.IsAdmin, "is_superadmin": identity.IsSuperadmin,
 		}
 		if _, web := webauth.Identity(r.Context()); web && options.WebBotUsername != "" {
 			me["bot_username"] = options.WebBotUsername

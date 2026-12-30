@@ -1,6 +1,6 @@
 # Hikari Secretary Backend
 
-![Версия 0.7.0](https://img.shields.io/badge/version-v0.7.0-6A5ACD)
+![Версия 0.8.0](https://img.shields.io/badge/version-v0.8.0-6A5ACD)
 ![Go](https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&logoColor=white)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-18-4169E1?logo=postgresql&logoColor=white)
 
@@ -74,8 +74,9 @@ Authorization: tma <Telegram.WebApp.initData>
 
 Backend проверяет HMAC-подпись Telegram и время `auth_date`; по умолчанию
 строка действительна один час. Изменённые и устаревшие данные получают
-`401`. Для `/api/v1/admin/` backend дополнительно сверяет `user.id` с
-`ADMIN_TELEGRAM_IDS` и отвечает `403` при отсутствии роли.
+`401`. Для `/api/v1/admin/` backend проверяет, совпадает ли `user.id`
+с ID владельца или есть ли у пользователя назначение в PostgreSQL.
+При отсутствии роли он отвечает `403`.
 `/api/v1/member/` доступен с действительной подписью и использует
 Telegram ID из проверенной личности для определения владельца данных.
 
@@ -84,7 +85,7 @@ Telegram ID из проверенной личности для определе
 с десятичной записью положительного целого в диапазоне `int64`.
 Поле `sub` не используется вместо Telegram ID.
 После входа backend создаёт сессию на 30 дней для участника или
-администратора. Роль по-прежнему проверяется по `ADMIN_TELEGRAM_IDS`.
+администратора. Backend проверяет актуальную роль при каждом запросе.
 [Маршруты входа, проверки сессии и выхода](docs/member-api.md#браузерная-сессия).
 [Настройка Login Widget и HTTPS](https://github.com/jpegMushrum/hikari-secretary/blob/main/docs/production.md#вход-через-telegram-в-браузере).
 
@@ -114,7 +115,8 @@ URL, заголовки, содержимое запросов и ответов
 | Переменная | Назначение |
 | --- | --- |
 | `TELEGRAM_BOT_TOKEN` | Реальный токен того же бота, который открывает Mini App. Нужен только серверу для проверки подписи. |
-| `ADMIN_TELEGRAM_IDS` | Список числовых Telegram ID администраторов через запятую. Пустой список не допускается. |
+| `SUPERADMIN_TELEGRAM_ID` | Обязательный положительный числовой Telegram ID единственного владельца. В production Compose задайте его в корневом `.env`, при запуске backend вне Compose — в `backend/.env`. |
+| `ADMIN_TELEGRAM_IDS` | Необязательный список прежних администраторов через запятую для однократного переноса в PostgreSQL. При пустом значении используется прежний `ADMIN_IDS`, если он задан. |
 | `TELEGRAM_INIT_DATA_MAX_AGE` | Допустимый возраст подписи, по умолчанию `1h`. |
 | `WEB_ORIGIN` | HTTPS-origin веб-панели без пути. Compose задаёт автоматически. |
 | `TELEGRAM_LOGIN_CLIENT_ID` и `TELEGRAM_LOGIN_CLIENT_SECRET` | Реквизиты из BotFather для браузерного входа. Задайте оба значения в `backend/.env`. |
@@ -124,8 +126,10 @@ URL, заголовки, содержимое запросов и ответов
 | `FIRST_VISIT_ADMIN_USERNAME` | Отдельный необязательный контакт для оформления пропуска при первой регистрации участника вне ИТМО. |
 | `BOT_SERVICE_TOKEN` | Отдельный длинный случайный секрет для запросов Python-бота к внутренним endpoints backend. Не равен токену Telegram-бота. |
 
-Список `ADMIN_TELEGRAM_IDS` определяет права Admin API независимо от записей
-об участниках в PostgreSQL. Настройки окружения собраны в [.env.example](.env.example).
+После первого успешного запуска проверьте список в панели «Администраторы»
+под учётной записью владельца и удалите переменные прежних списков. Дальше
+владелец выдаёт и отзывает права в этой панели. Настройки окружения собраны
+в [.env.example](.env.example).
 Для production Compose параметры DeepSeek, цель, время автопубликации и
 количество элементов материала задаются в корневом `.env`.
 `AI_TOPIC_MAX_ATTEMPTS` читается из `backend/.env`. При пустом ключе

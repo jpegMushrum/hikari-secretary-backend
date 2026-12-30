@@ -50,7 +50,7 @@ func runSeasonCommand(args []string, logger *slog.Logger) error {
 		}
 		return err
 	}
-	service := santapg.NewRepository(pool, nil)
+	service := santapg.NewRepository(pool, 0)
 	if closeID > 0 {
 		if err := service.Close(ctx, closeID); err != nil {
 			return err

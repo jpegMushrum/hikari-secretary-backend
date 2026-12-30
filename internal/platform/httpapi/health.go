@@ -36,7 +36,7 @@ type PeopleService interface {
 func NewRouter(
 	database Pinger,
 	authenticator Authenticator,
-	adminTelegramIDs map[int64]struct{},
+	admins AdminDirectory,
 	botAuthenticator *serviceauth.Validator,
 	people PeopleService,
 	botAPI, memberAPI http.Handler,
@@ -47,16 +47,21 @@ func NewRouter(
 	mux.HandleFunc("GET /readyz", ready(database))
 	if memberAPI != nil {
 		mux.Handle("/api/v1/member/", requireTelegram(authenticator, func(w http.ResponseWriter, r *http.Request, identity telegramauth.Identity) {
-			_, admin := adminTelegramIDs[identity.TelegramID]
-			ctx := requestcontext.WithMember(r.Context(), requestcontext.MemberIdentity{Telegram: identity, IsAdmin: admin})
+			admin, err := admins.IsAdmin(r.Context(), identity.TelegramID)
+			if err != nil {
+				writeError(w, http.StatusServiceUnavailable, "service_unavailable")
+				return
+			}
+			ctx := requestcontext.WithMember(r.Context(), requestcontext.MemberIdentity{Telegram: identity, IsAdmin: admin, IsSuperadmin: admins.IsSuperadmin(identity.TelegramID)})
 			memberAPI.ServeHTTP(w, r.WithContext(ctx))
 		}))
 	}
-	mux.Handle("GET /api/v1/admin/me", requireAdmin(authenticator, adminTelegramIDs, http.HandlerFunc(currentAdministrator)))
-	mux.Handle("GET /api/v1/admin/people", requireAdmin(authenticator, adminTelegramIDs, http.HandlerFunc(listPeople(people))))
+	mountAdministrators(mux, authenticator, botAuthenticator, admins)
+	mux.Handle("GET /api/v1/admin/me", requireAdmin(authenticator, admins, currentAdministrator(admins)))
+	mux.Handle("GET /api/v1/admin/people", requireAdmin(authenticator, admins, http.HandlerFunc(listPeople(people))))
 	for _, adminAPI := range adminAPIs {
 		if adminAPI != nil {
-			mux.Handle("/api/v1/admin/", requireAdmin(authenticator, adminTelegramIDs, adminAPI))
+			mux.Handle("/api/v1/admin/", requireAdmin(authenticator, admins, adminAPI))
 		}
 	}
 	mux.Handle("POST /internal/bot/v1/people/identity", requireBotService(botAuthenticator, http.HandlerFunc(syncTelegramIdentity(people))))
@@ -66,9 +71,14 @@ func NewRouter(
 	return secureHeaders(mux)
 }
 
-func requireAdmin(authenticator Authenticator, adminTelegramIDs map[int64]struct{}, next http.Handler) http.Handler {
+func requireAdmin(authenticator Authenticator, admins AdminDirectory, next http.Handler) http.Handler {
 	return requireTelegram(authenticator, func(writer http.ResponseWriter, request *http.Request, identity telegramauth.Identity) {
-		if _, ok := adminTelegramIDs[identity.TelegramID]; !ok {
+		ok, err := admins.IsAdmin(request.Context(), identity.TelegramID)
+		if err != nil {
+			writeError(writer, http.StatusServiceUnavailable, "service_unavailable")
+			return
+		}
+		if !ok {
 			writeError(writer, 403, "forbidden")
 			return
 		}
@@ -116,19 +126,22 @@ func requireBotService(authenticator *serviceauth.Validator, next http.Handler) 
 	})
 }
 
-func currentAdministrator(writer http.ResponseWriter, request *http.Request) {
-	identity, ok := requestcontext.Administrator(request.Context())
-	if !ok {
-		writeError(writer, http.StatusInternalServerError, "internal_error")
-		return
-	}
+func currentAdministrator(admins AdminDirectory) http.HandlerFunc {
+	return func(writer http.ResponseWriter, request *http.Request) {
+		identity, ok := requestcontext.Administrator(request.Context())
+		if !ok {
+			writeError(writer, http.StatusInternalServerError, "internal_error")
+			return
+		}
 
-	writeJSON(writer, http.StatusOK, map[string]any{
-		"telegram_id": identity.TelegramID,
-		"first_name":  identity.FirstName,
-		"last_name":   identity.LastName,
-		"username":    identity.Username,
-	})
+		writeJSON(writer, http.StatusOK, map[string]any{
+			"telegram_id":   identity.TelegramID,
+			"first_name":    identity.FirstName,
+			"last_name":     identity.LastName,
+			"username":      identity.Username,
+			"is_superadmin": admins.IsSuperadmin(identity.TelegramID),
+		})
+	}
 }
 
 func listPeople(people PeopleService) http.HandlerFunc {

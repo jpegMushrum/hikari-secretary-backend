@@ -9,8 +9,9 @@ import (
 type administratorKey struct{}
 
 type MemberIdentity struct {
-	Telegram telegramauth.Identity
-	IsAdmin  bool
+	Telegram     telegramauth.Identity
+	IsAdmin      bool
+	IsSuperadmin bool
 }
 type memberKey struct{}
 

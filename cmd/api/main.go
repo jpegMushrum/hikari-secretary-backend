@@ -4,11 +4,9 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"maps"
 	"net/http"
 	"os"
 	"os/signal"
-	"slices"
 	"syscall"
 	"time"
 	_ "time/tzdata"
@@ -17,6 +15,7 @@ import (
 	"github.com/jpegMushrum/hikari-secretary-backend/internal/adapters/botapi"
 	"github.com/jpegMushrum/hikari-secretary-backend/internal/adapters/mascotapi"
 	"github.com/jpegMushrum/hikari-secretary-backend/internal/adapters/memberapi"
+	"github.com/jpegMushrum/hikari-secretary-backend/internal/modules/administrators"
 	eventspostgres "github.com/jpegMushrum/hikari-secretary-backend/internal/modules/events/adapters/postgres"
 	eventsapp "github.com/jpegMushrum/hikari-secretary-backend/internal/modules/events/application"
 	interactionspostgres "github.com/jpegMushrum/hikari-secretary-backend/internal/modules/interactions/adapters/postgres"
@@ -41,6 +40,16 @@ import (
 	"github.com/jpegMushrum/hikari-secretary-backend/internal/platform/telegramemoji"
 	"github.com/jpegMushrum/hikari-secretary-backend/internal/platform/webauth"
 )
+
+// The synthetic profile belongs only to the local gateway, never to Telegram web sessions.
+type localDirectory struct{ *administrators.Service }
+
+func (d localDirectory) IsAdmin(ctx context.Context, id int64) (bool, error) {
+	if id == 123456789 {
+		return true, nil
+	}
+	return d.Service.IsAdmin(ctx, id)
+}
 
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
@@ -71,7 +80,12 @@ func main() {
 	interactionService := interactionsapp.NewService(interactionspostgres.NewRepository(pool))
 	eventsService := eventsapp.NewService(eventspostgres.NewRepository(pool))
 	publishingService := publishingapp.NewService(publishingpostgres.NewRepository(pool))
-	santaService := santapg.NewRepository(pool, slices.Sorted(maps.Keys(cfg.AdminTelegramIDs)))
+	directory := administrators.New(pool, cfg.SuperadminTelegramID)
+	if err := directory.Bootstrap(ctx, cfg.LegacyAdminIDs); err != nil {
+		logger.Error("cannot initialize administrator roles", "error", err)
+		os.Exit(1)
+	}
+	santaService := santapg.NewRepository(pool, cfg.SuperadminTelegramID)
 	var aiService *learningapp.Service
 	location, err := time.LoadLocation(cfg.AI.Timezone)
 	if err != nil {
@@ -82,13 +96,7 @@ func main() {
 		provider := deepseek.NewProvider(cfg.AI.APIKey, cfg.AI.Model, cfg.AI.BaseURL, cfg.AI.Timeout, cfg.AI.QuestionCount, cfg.AI.VocabularyCount, cfg.AI.GrammarCount)
 		repository := learningpostgres.NewRepository(pool)
 		aiService = learningapp.NewService(provider, repository, domain.Target{Key: cfg.AI.Target.Key, Name: cfg.AI.Target.Name, Destination: cfg.AI.Target.Destination, MessageThreadID: cfg.AI.Target.MessageThreadID}, cfg.AI.QuestionCount, cfg.AI.VocabularyCount, cfg.AI.GrammarCount)
-		creator := int64(0)
-		for id := range cfg.AdminTelegramIDs {
-			if creator == 0 || id < creator {
-				creator = id
-			}
-		}
-		go learningapp.NewWorker(repository, aiService, location, cfg.AI.PublishTime, creator, cfg.AI.MaxAttempts, cfg.AI.Timeout, logger).Run(ctx)
+		go learningapp.NewWorker(repository, aiService, location, cfg.AI.PublishTime, cfg.SuperadminTelegramID, cfg.AI.MaxAttempts, cfg.AI.Timeout, logger).Run(ctx)
 		logger.Info("AI learning content enabled", "target", cfg.AI.Target.Key, "automatic", cfg.AI.PublishTime != "")
 	} else if err := learningpostgres.NewRepository(pool).FailUnavailableManualGenerations(ctx); err != nil {
 		logger.Error("release publications awaiting disabled generator", "error", err)
@@ -121,10 +129,9 @@ func main() {
 		emoji = telegramemoji.New(cfg.TelegramBotToken)
 	}
 	buildRouter := func(dev bool) http.Handler {
-		admins := cfg.AdminTelegramIDs
+		var admins httpapi.AdminDirectory = directory
 		if dev {
-			admins = maps.Clone(admins)
-			admins[123456789] = struct{}{} // The isolated local gateway signs this synthetic account.
+			admins = localDirectory{directory}
 		}
 		return httpapi.NewRouter(
 			pool,
@@ -132,7 +139,7 @@ func main() {
 			admins,
 			serviceauth.NewValidator(cfg.BotServiceToken),
 			peopleService,
-			botapi.NewRouter(pool, interactionService, publishingService, botapi.RouterOptions{AI: aiService, FirstVisitAdminUsername: cfg.FirstVisitAdminUsername}),
+			botapi.NewRouter(pool, interactionService, publishingService, botapi.RouterOptions{SuperadminTelegramID: cfg.SuperadminTelegramID, AI: aiService, FirstVisitAdminUsername: cfg.FirstVisitAdminUsername}),
 			memberapi.NewSeasonalRouter(pool, santaService, mascot, memberapi.RouterOptions{
 				FirstVisitAdminUsername: cfg.FirstVisitAdminUsername,
 				SupportAdminUsername:    cfg.SupportAdminUsername,
@@ -147,7 +154,7 @@ func main() {
 	router := buildRouter(localBrowser)
 	if localBrowser {
 		mux := http.NewServeMux()
-		mux.Handle("GET /internal/dev/santa-notifications/{telegram_id}", localSantaInbox(pool, cfg.BotServiceToken))
+		mux.Handle("GET /internal/dev/santa-notifications/{telegram_id}", localSantaInbox(pool, cfg.BotServiceToken, cfg.SuperadminTelegramID))
 		mux.Handle("/", router)
 		router = mux
 	}
